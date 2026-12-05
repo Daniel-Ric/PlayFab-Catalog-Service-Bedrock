@@ -6,6 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {createRequire} = require('node:module');
 const {EventEmitter} = require('node:events');
+const {setTimeout: delay} = require('node:timers/promises');
+const {performance} = require('node:perf_hooks');
 const {EventJournal} = require('../src/services/eventJournal');
 const {SseHub} = require('../src/services/sseHub');
 const {WatcherCursor} = require('../src/utils/watcherCursor');
@@ -91,19 +93,19 @@ test('persisted scan cursor catches downtime and schedules a wider reconciliatio
 function loadWatcher(file, env, mocks, clock) {
     const filename = path.resolve(__dirname, '../src/services', file);
     const nativeRequire = createRequire(filename); const mod = {exports: {}};
-    let tick;
     class Clock extends Date { static now() { return clock(); } }
     const req = name => mocks[name] || nativeRequire(name);
     const extra = file === 'itemWatcher.js' ? '\nmodule.exports.probe = {requestItems};' : '';
     vm.compileFunction(fs.readFileSync(filename, 'utf8') + extra,
         ['require', 'module', 'exports', 'process', '__dirname', 'Date', 'setInterval', 'clearInterval'], {filename})(
-        req, mod, mod.exports, {env}, path.dirname(filename), Clock, callback => { tick = callback; return 1; }, () => {});
-    return {module: mod.exports, tick: () => tick()};
+        req, mod, mod.exports, {env}, path.dirname(filename), Clock, callback => ({callback}), () => {});
+    return {module: mod.exports, tick: watcher => watcher.timer.callback()};
 }
 const quiet = {debug() {}, info() {}, warn() {}, error() {}};
 async function settled(watcher) {
-    for (let i = 0; i < 100 && watcher.inFlight; i++) await new Promise(resolve => setImmediate(resolve));
-    assert.equal(watcher.inFlight, false);
+    const deadline = performance.now() + 5000;
+    while (watcher.inFlight && performance.now() < deadline) await delay(5);
+    assert.equal(watcher.inFlight, false, 'Watcher startup did not finish');
 }
 
 test('actual item watcher detects a three-minute late index update and survives restart', async t => {
@@ -127,7 +129,7 @@ test('actual item watcher detects a three-minute late index update and survives 
     const bus = {emit: (event, payload) => events.push({event, payload})};
     watcher.start(bus); await settled(watcher);
     assert.equal(watcher.bootstrapped, true);
-    for (let seconds = 30; seconds <= 300; seconds += 30) { now = start + seconds * 1000; await first.tick(); }
+    for (let seconds = 30; seconds <= 300; seconds += 30) { now = start + seconds * 1000; await first.tick(watcher); }
     assert.equal(events.filter(e => e.event === 'item.updated').length, 1);
     assert.equal(events.find(e => e.event === 'item.updated').payload.items[0].after.snapshotComplete, true);
     watcher.stop(); currentTitle = 'Changed during downtime'; now += 3600000;
@@ -153,17 +155,17 @@ test('item watcher preserves omitted locales across scans and restart, but appli
     const bus = {emit: (event, payload) => { if (event === 'item.updated') events.push(payload.items[0]); }};
     const first = load(); first.module.itemWatcher.start(bus); await settled(first.module.itemWatcher);
     visible = {...full, Title: {NEUTRAL: 'Pet'}, Description: undefined};
-    now += 30000; await first.tick();
+    now += 30000; await first.tick(first.module.itemWatcher);
     assert.equal(events.length, 0);
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8'))[0].raw.Title, full.Title);
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8'))[0].raw.Description, full.Description);
     first.module.itemWatcher.stop();
     const second = load(); second.module.itemWatcher.start(bus); await settled(second.module.itemWatcher);
     assert.equal(events.length, 0);
-    visible = full; now += 30000; await second.tick();
+    visible = full; now += 30000; await second.tick(second.module.itemWatcher);
     assert.equal(events.length, 0);
     visible = {...full, Title: {NEUTRAL: 'New pet', 'de-DE': null}, Description: {}};
-    now += 30000; await second.tick();
+    now += 30000; await second.tick(second.module.itemWatcher);
     assert.equal(events.length, 1);
     assert.equal(events[0].before.rawItem.Title['de-DE'], 'Haustier');
     assert.deepEqual(events[0].after.rawItem.Title, visible.Title);
@@ -190,7 +192,7 @@ test('restart recovers items released more than one day ago during downtime', as
     second.module.itemWatcher.start(bus); await settled(second.module.itemWatcher);
     assert.equal(events.filter(e => e.event === 'item.created').length, 1);
     assert.equal(events.find(e => e.event === 'item.created').payload.items[0].id, 'tuesday-release');
-    await second.tick();
+    await second.tick(second.module.itemWatcher);
     assert.equal(events.filter(e => e.event === 'item.created').length, 1);
     second.module.itemWatcher.stop();
 });
@@ -229,7 +231,7 @@ test('Featured state survives restart and is not advanced if event publication f
     watcher.start(bus); await settled(watcher);
     assert.equal(watcher.lastError, 'journal write failed');
     assert.deepEqual(JSON.parse(fs.readFileSync(file)).ids, ['old']);
-    fail = false; await second.tick();
+    fail = false; await second.tick(watcher);
     assert.ok(events.includes('featured.content.added'));
     assert.ok(events.includes('featured.content.removed'));
     assert.deepEqual(JSON.parse(fs.readFileSync(file)).ids, ['new']);
@@ -238,13 +240,14 @@ test('Featured state survives restart and is not advanced if event publication f
 
 test('Pass and Realms keep previous memberships after publication/upstream failures', async t => {
     const file = path.join(temp(t), 'subscriptions.json');
-    const make = id => ({Id: id, Title: {NEUTRAL: id}});
+    const tags = {marketplacePass: 'csb', realmsPlus: 'realms_plus'};
     let version = 'old'; let failPublish = false; let failUpstream = false; const events = [];
     const loaded = loadWatcher('subscriptionWatcher.js', {SUBSCRIPTION_WATCH_STATE_FILE: file}, {
         '../config/logger': quiet,
         './marketplaceService': {fetchSubscriptionItems: async (_, key) => {
             if (failUpstream) throw Object.assign(new Error('upstream down'), {status: 503});
-            return [make(`${key}-${version}`)];
+            const id = `${key}-${version}`;
+            return [{Id: id, Title: {NEUTRAL: id}, Tags: [tags[key]]}];
         }}
     }, Date.now);
     const watcher = loaded.module.subscriptionWatcher;
@@ -252,12 +255,12 @@ test('Pass and Realms keep previous memberships after publication/upstream failu
         if (failPublish && event.endsWith('.added')) throw new Error('journal write failed');
         events.push(event);
     }});
-    await settled(watcher); version = 'new'; failUpstream = true; await loaded.tick();
+    await settled(watcher); version = 'new'; failUpstream = true; await loaded.tick(watcher);
     assert.ok(watcher.state.marketplacePass.has('marketplacePass-old'));
     assert.ok(watcher.state.realmsPlus.has('realmsPlus-old'));
-    failUpstream = false; failPublish = true; await loaded.tick();
+    failUpstream = false; failPublish = true; await loaded.tick(watcher);
     assert.ok(watcher.state.marketplacePass.has('marketplacePass-old'));
-    failPublish = false; await loaded.tick();
+    failPublish = false; await loaded.tick(watcher);
     for (const prefix of ['marketplace.pass', 'realms.plus']) {
         assert.ok(events.includes(`${prefix}.added`));
         assert.ok(events.includes(`${prefix}.removed`));

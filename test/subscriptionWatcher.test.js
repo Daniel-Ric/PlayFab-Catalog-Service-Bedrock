@@ -61,9 +61,10 @@ test("subscriptionEventName returns dedicated event names", () => {
 
 test("getItemSubscriptionInfo reads tags and date windows", () => {
     const item = makeItem("one", ["csb", "realms_plus"]);
+    const now = Date.parse("2026-07-01T00:00:00Z");
 
-    const pass = getItemSubscriptionInfo(item, "marketplacePass");
-    const realms = getItemSubscriptionInfo(item, "realmsPlus");
+    const pass = getItemSubscriptionInfo(item, "marketplacePass", now);
+    const realms = getItemSubscriptionInfo(item, "realmsPlus", now);
 
     assert.equal(pass.active, true);
     assert.equal(pass.startDate, "2026-05-05T17:00:00.000Z");
@@ -71,6 +72,9 @@ test("getItemSubscriptionInfo reads tags and date windows", () => {
     assert.equal(realms.active, true);
     assert.equal(realms.startDate, "2026-06-01T17:00:00.000Z");
     assert.equal(realms.endDate, "2026-12-01T18:00:00.000Z");
+    assert.equal(getItemSubscriptionInfo(item, "marketplacePass", Date.parse("2026-05-05T16:59:59Z")).active, false);
+    assert.equal(getItemSubscriptionInfo(item, "marketplacePass", Date.parse("2026-05-05T17:00:00Z")).active, true);
+    assert.equal(getItemSubscriptionInfo(item, "marketplacePass", Date.parse("2026-11-03T18:00:00Z")).active, false);
 });
 
 test("getItemSubscriptionInfo supports normalized lower-case payload fields", () => {
@@ -83,7 +87,7 @@ test("getItemSubscriptionInfo supports normalized lower-case payload fields", ()
         }
     };
 
-    const pass = getItemSubscriptionInfo(item, "marketplacePass");
+    const pass = getItemSubscriptionInfo(item, "marketplacePass", Date.parse("2026-07-01T00:00:00Z"));
 
     assert.equal(pass.active, true);
     assert.equal(pass.startDate, "2026-05-05T17:00:00.000Z");

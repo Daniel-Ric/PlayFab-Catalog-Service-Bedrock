@@ -45,14 +45,9 @@ async function fetchStoresWithItems(titleId, os, concurrency) {
     for (let i = 0; i < stores.length; i += concurrency) {
         const chunk = stores.slice(i, i + concurrency);
         const res = await Promise.all(chunk.map(async s => {
-            if (Array.isArray(s.ItemReferences) && s.ItemReferences.length) return {Store: s, Items: []};
-            try {
-                const r = await getStoreItems(titleId, s.Id || s.id, os, {priority: "background"});
-                const items = r?.Items || r?.items || [];
-                return {Store: s, Items: items};
-            } catch {
-                return {Store: s, Items: []};
-            }
+            if (Array.isArray(s.ItemReferences)) return {Store: s, Items: []};
+            const r = await getStoreItems(titleId, s.Id || s.id, os, {priority: "background"});
+            return {Store: s, Items: r?.Items || r?.items || []};
         }));
         out.push(...res);
     }
@@ -315,6 +310,7 @@ class SalesWatcher {
         this.running = false;
         this.timer = null;
         this.prev = new Map();
+        this.missingSnapshots = new Map();
         this.lastRunTs = 0;
     }
 
@@ -345,6 +341,22 @@ class SalesWatcher {
         commit();
     }
 
+    stabilizeSnapshot(snap, now = Date.now()) {
+        const stable = new Map(snap);
+        for (const [id, previous] of this.prev) {
+            if (snap.has(id)) {
+                this.missingSnapshots.delete(id);
+                continue;
+            }
+            const ended = previous.sale?.endDate && Date.parse(previous.sale.endDate) <= now;
+            const misses = (this.missingSnapshots.get(id) || 0) + 1;
+            this.missingSnapshots.set(id, misses);
+            if (!ended && misses < 2) stable.set(id, previous);
+        }
+        for (const id of this.missingSnapshots.keys()) if (snap.has(id) || !this.prev.has(id)) this.missingSnapshots.delete(id);
+        return stable;
+    }
+
     start(eventBus) {
         if (this.running) return;
         this.running = true;
@@ -354,23 +366,23 @@ class SalesWatcher {
         const itemBatchSize = Math.max(1, parseInt(process.env.SALES_WATCH_ITEM_BATCH_SIZE || "100", 10));
         const itemConcurrency = Math.max(1, parseInt(process.env.SALES_WATCH_ITEM_CONCURRENCY || String(concurrency), 10));
         const run = async () => {
-            try {
-                const titleId = getTitleId();
-                const storesWithItems = await fetchStoresWithItems(titleId, os, concurrency);
-                const itemDetails = await fetchItemDetails(titleId, os, storesWithItems, itemBatchSize, itemConcurrency);
-                const snap = snapshot(storesWithItems, itemDetails);
-                await this.processSnapshot(snap, eventBus, writeJsonAtomicAsync);
-            } catch (e) {
-                logger.debug(`[SalesWatcher] error ${e.message || "err"}`);
-                this.lastRunTs = Date.now();
+            const titleId = getTitleId();
+            const storesWithItems = await fetchStoresWithItems(titleId, os, concurrency);
+            const itemDetails = await fetchItemDetails(titleId, os, storesWithItems, itemBatchSize, itemConcurrency);
+            if (!this.initialized) {
+                const saved = readJson(this.stateFile, null);
+                if (saved !== null) {
+                    this.prev = new Map(saved);
+                    this.initialized = true;
+                }
             }
+            const snap = this.stabilizeSnapshot(snapshot(storesWithItems, itemDetails));
+            await this.processSnapshot(snap, eventBus, writeJsonAtomicAsync);
         };
         const runOnce = createNonOverlappingRunner({
+            status: this,
             run,
-            onError: e => {
-                logger.debug(`[SalesWatcher] error ${e.message || "err"}`);
-                this.lastRunTs = Date.now();
-            },
+            onError: e => logger.error(`[SalesWatcher] error ${e.message || "err"}`),
             onSkip: () => logger.debug("[SalesWatcher] previous run still in progress; skipping tick")
         });
         runOnce();

@@ -425,14 +425,15 @@ function getSynthesisWatchers(watchers) {
 }
 
 function buildStatusFlags({upstream, session}) {
-    const upstreamOk = upstream.catalogSearch === "ok" && (upstream.getStoreItems === "ok" || upstream.getStoreItems === "error");
+    const upstreamOk = upstream.catalogSearch === "ok" && upstream.getStoreItems === "ok";
 
     const sessionOk = session.ok === true && session.hasEntityToken;
 
     const rateLimited = !!upstream.rateLimited;
 
     let level = "green";
-    if (!upstreamOk || !sessionOk) level = "red"; else if (rateLimited) level = "yellow";
+    if (upstream.catalogSearch !== "ok" || !sessionOk) level = "red";
+    else if (!upstreamOk || rateLimited) level = "yellow";
 
     return {
         overall: level, upstreamOk, sessionOk, rateLimited
@@ -478,6 +479,7 @@ exports.getHealth = async (_req, res, next) => {
                 titleId: upstream.titleId, os: upstream.os, session: sessionInfo, upstreamChecks: {
                     catalogSearch: upstream.catalogSearch,
                     getStoreItems: upstream.getStoreItems,
+                    storeReadMethod: "Catalog/GetItem.ItemReferences",
                     rateLimited: upstream.rateLimited,
                     storeCount: upstream.storeCount,
                     sampleStoreId: upstream.sampleStoreId,
@@ -498,3 +500,5 @@ exports.getHealth = async (_req, res, next) => {
         next(e);
     }
 };
+
+exports._internals = {buildStatusFlags};

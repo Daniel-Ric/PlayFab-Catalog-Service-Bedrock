@@ -47,13 +47,11 @@ async function fetchStoreItemsBatched(titleId, stores, os, concurrency) {
     for (let i = 0; i < stores.length; i += concurrency) {
         const chunk = stores.slice(i, i + concurrency);
         const res = await Promise.all(chunk.map(async s => {
-            try {
-                const r = await getStoreItems(titleId, s.Id || s.id, os, {priority: "background"});
-                const items = r?.Items || r?.items || [];
-                return {storeId: s.Id || s.id, items};
-            } catch {
-                return {storeId: s.Id || s.id, items: []};
+            if (Array.isArray(s.ItemReferences)) {
+                return {storeId: s.Id || s.id, items: s.ItemReferences.map(ref => ({ItemId: ref.Id || ref.id, Price: ref.Price}))};
             }
+            const r = await getStoreItems(titleId, s.Id || s.id, os, {priority: "background"});
+            return {storeId: s.Id || s.id, items: r?.Items || r?.items || []};
         }));
         out.push(...res);
     }
@@ -131,8 +129,9 @@ class PriceWatcher {
             this.lastRunTs = Date.now();
         };
         const runOnce = createNonOverlappingRunner({
+            status: this,
             run,
-            onError: e => logger.debug(`[PriceWatcher] error ${e.message || "err"}`),
+            onError: e => logger.error(`[PriceWatcher] error ${e.message || "err"}`),
             onSkip: () => logger.debug("[PriceWatcher] previous run still in progress; skipping tick")
         });
         runOnce();
@@ -148,4 +147,4 @@ class PriceWatcher {
 }
 
 const priceWatcher = new PriceWatcher();
-module.exports = {priceWatcher};
+module.exports = {priceWatcher, _internals: {fetchStoreItemsBatched, computeBestPrices}};

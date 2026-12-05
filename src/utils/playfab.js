@@ -761,20 +761,18 @@ async function getItemById(titleId, id, os, requestOptions = {}) {
 }
 
 async function getStoreItems(titleId, storeId, os, requestOptions = {}) {
-    logger.debug(`[PF] GetStoreItems titleId=${titleId} storeId=${storeId}`);
-    try {
-        const r = await sendPlayFabRequest(titleId, "Catalog/GetStoreItems", {StoreId: storeId}, "X-EntityToken", 3, os, requestOptions);
-        const items = r?.Items || r?.items || [];
-        logger.debug(`[PF] GetStoreItems result storeId=${storeId} items=${items.length}`);
-        return r;
-    } catch (err) {
-        const status = err?.status || err?.response?.status || 0;
-        const msg = err?.response?.data?.error?.message || err?.message || "unknown";
-        const isTransient = [429, 500, 502, 503, 504].includes(status);
-        const level = isTransient ? "warn" : "debug";
-        logger[level](`[PF] GetStoreItems error storeId=${storeId} status=${status || "ERR"} msg=${msg}`);
-        return {Items: []};
+    const response = await sendPlayFabRequest(titleId, "Catalog/GetItem", {Id: storeId}, "X-EntityToken", 3, os, requestOptions);
+    const store = response?.Item || response?.item;
+    if (!store || !Array.isArray(store.ItemReferences)) {
+        const error = new Error("Catalog store response is missing ItemReferences; keeping previous state.");
+        error.status = 502;
+        error.retryable = true;
+        throw error;
     }
+    return {Store: store, Items: store.ItemReferences.map(reference => ({
+        ...reference, ItemId: reference.Id || reference.id,
+        Price: reference.Price || reference.PriceOptions
+    }))};
 }
 
 async function getItemReviewSummary(titleId, itemId, os) {

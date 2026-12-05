@@ -13,6 +13,8 @@
 // -----------------------------------------------------------------------------
 
 const logger = require("../config/logger");
+const {AsyncLocalStorage} = require("node:async_hooks");
+const itemScanContext = new AsyncLocalStorage();
 const fs = require("fs");
 const path = require("path");
 const {sendPlayFabRequest, isWatchableMarketplaceItem, getItemsByIds} = require("../utils/playfab");
@@ -195,7 +197,7 @@ async function searchItemsPage(titleId, os, filter, orderBy, continuationToken, 
     }
 
     try {
-        const data = await sendPlayFabRequest(titleId, "Catalog/SearchItems", payload, "X-EntityToken", 3, os, {priority: "background"});
+        const data = await sendPlayFabRequest(titleId, "Catalog/SearchItems", payload, "X-EntityToken", 3, os, {priority: itemScanContext.getStore()?.priority ?? "background"});
         return data || {};
     } catch (err) {
         const transportFailure = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN'].includes(err.code);
@@ -214,7 +216,7 @@ async function searchItemsPageFallback(titleId, os, filter, orderBy, continuatio
         Top: safeCount,
         Skip: offset,
         Expand: "Images"
-    }, "X-EntityToken", 3, os, {priority: "background"});
+    }, "X-EntityToken", 3, os, {priority: itemScanContext.getStore()?.priority ?? "background"});
 
     const items = data?.Items || data?.items || [];
     return {
@@ -239,7 +241,7 @@ async function getItemsCompat(titleId, os, ids) {
     if (!list.length) return [];
     const payload = {Ids: list, Expand: "Images"};
     try {
-        const r = await sendPlayFabRequest(titleId, "Catalog/GetItems", payload, "X-EntityToken", 3, os, {priority: "background"});
+        const r = await sendPlayFabRequest(titleId, "Catalog/GetItems", payload, "X-EntityToken", 3, os, {priority: itemScanContext.getStore()?.priority ?? "background"});
         const items = r?.Items || r?.items || [];
         if (items && items.length) return items;
     } catch {
@@ -272,7 +274,7 @@ async function hydrateItems(titleId, os, ids, details) {
     for (const item of full) byId.set(item.Id || item.id, item);
     for (const id of ids) {
         if (byId.has(id)) continue;
-        const data = await sendPlayFabRequest(titleId, 'Catalog/GetItem', {Id: id}, 'X-EntityToken', 3, os, {priority: 'background'});
+        const data = await sendPlayFabRequest(titleId, 'Catalog/GetItem', {Id: id}, 'X-EntityToken', 3, os, {priority: itemScanContext.getStore()?.priority ?? "background"});
         const item = data?.Item || data?.item;
         if (!item || (item.Id || item.id) !== id) throw new Error(`Incomplete watcher details for item ${id}; retaining scan cursor.`);
         byId.set(id, item);
@@ -323,7 +325,8 @@ async function fetchItemsSince(titleId, os, field, sinceIso, itemsPerRequest, ma
     let lastErr = null;
 
     for (const f of candidates) {
-        const filter = `(${f} ge ${toFilterDateLiteral(sinceIso)})`;
+        const until = itemScanContext.getStore()?.until;
+        const filter = `(${f} ge ${toFilterDateLiteral(sinceIso)})${until ? ` and (${f} le ${toFilterDateLiteral(until)})` : ''}`;
         const orderBy = `${f} asc`;
 
         try {
@@ -486,12 +489,44 @@ function classifyItemChange(it, prev, updatedSinceTs, createdSinceTs = updatedSi
 }
 
 class ItemWatcher {
-    constructor() {
+    constructor({persist = savePersistedState} = {}) {
+        this.persist = persist;
+        this.stateUpdate = Promise.resolve();
+        this.createdLane = {};
         this.running = false;
         this.timer = null;
         this.state = new Map();
         this.lastRunTs = 0;
         this.bootstrapped = false;
+    }
+
+    withStateUpdate(task) {
+        const operation = this.stateUpdate.then(task);
+        this.stateUpdate = operation.catch(() => {});
+        return operation;
+    }
+
+    commitCreated(items, eventBus, since, now = Date.now()) {
+        return this.withStateUpdate(async () => {
+            const next = new Map(this.state);
+            const created = [];
+            for (let item of items) {
+                const id = item.Id || item.id;
+                if (!id) continue;
+                const prev = next.get(id);
+                const dates = [tsOf(startDateOf(item)), tsOf(creationDateOf(item))];
+                if (!dates.some(date => date >= since && date <= now)) continue;
+                if (prev && hasCreatedBeenNotified(prev)) continue;
+                item = preserveKnownTranslations(item, prev?.raw);
+                next.set(id, {hash: hashItemCore(item), raw: item, createdNotified: true});
+                created.push(item);
+            }
+            if (!created.length) return 0;
+            eventBus.emit("item.created", {ts: now, count: created.length, items: projectCatalogItems(created)});
+            await this.persist(next);
+            this.state = next;
+            return created.length;
+        });
     }
 
     start(eventBus) {
@@ -563,7 +598,7 @@ class ItemWatcher {
                         }))
                     });
                 }
-                await savePersistedState(bootstrapMap);
+                await this.persist(bootstrapMap);
                 cursor.commit(scanStartedAt, window);
                 this.state = bootstrapMap;
                 this.lastRunTs = scanStartedAt;
@@ -583,53 +618,55 @@ class ItemWatcher {
                 return;
             }
 
-            const created = [];
-            const updated = [];
-            const nextState = new Map(this.state);
+            await this.withStateUpdate(async () => {
+                const created = [];
+                const updated = [];
+                const nextState = new Map(this.state);
 
-            for (let it of changed) {
-                const id = it.Id || it.id;
-                if (!id) continue;
+                for (let it of changed) {
+                    const id = it.Id || it.id;
+                    if (!id) continue;
 
-                const prev = this.state.get(id) || null;
-                it = preserveKnownTranslations(it, prev?.raw);
-                const {kind, nextHash, createdNotified} = classifyItemChange(it, prev, sinceTs, createdSinceTs);
+                    const prev = this.state.get(id) || null;
+                    it = preserveKnownTranslations(it, prev?.raw);
+                    const {kind, nextHash, createdNotified} = classifyItemChange(it, prev, sinceTs, createdSinceTs);
 
-                if (kind === "created") {
-                    created.push(it);
-                } else if (kind === "updated") {
-                    updated.push({
-                        id, before: prev ? prev.raw : null, after: it
+                    if (kind === "created") {
+                        created.push(it);
+                    } else if (kind === "updated") {
+                        updated.push({
+                            id, before: prev ? prev.raw : null, after: it
+                        });
+                    }
+
+                    nextState.set(id, {
+                        hash: nextHash,
+                        raw: it,
+                        createdNotified
                     });
                 }
 
-                nextState.set(id, {
-                    hash: nextHash,
-                    raw: it,
-                    createdNotified
-                });
-            }
+                if (created.length > 0) {
+                    eventBus.emit("item.created", {
+                        ts: Date.now(), count: created.length, items: projectCatalogItems(created)
+                    });
+                }
 
-            if (created.length > 0) {
-                eventBus.emit("item.created", {
-                    ts: Date.now(), count: created.length, items: projectCatalogItems(created)
-                });
-            }
+                if (updated.length > 0) {
+                    eventBus.emit("item.updated", {
+                        ts: Date.now(), count: updated.length, items: updated.map(pair => ({
+                            id: pair.id,
+                            before: pair.before ? projectCatalogItem(pair.before) : null,
+                            after: projectCatalogItem(pair.after)
+                        }))
+                    });
+                }
 
-            if (updated.length > 0) {
-                eventBus.emit("item.updated", {
-                    ts: Date.now(), count: updated.length, items: updated.map(pair => ({
-                        id: pair.id,
-                        before: pair.before ? projectCatalogItem(pair.before) : null,
-                        after: projectCatalogItem(pair.after)
-                    }))
-                });
-            }
-
-            await savePersistedState(nextState);
-            cursor.commit(scanStartedAt, window);
-            this.state = nextState;
-            this.lastRunTs = scanStartedAt;
+                await this.persist(nextState);
+                cursor.commit(scanStartedAt, window);
+                this.state = nextState;
+                this.lastRunTs = scanStartedAt;
+            });
         };
 
         const runOnce = createNonOverlappingRunner({
@@ -642,6 +679,28 @@ class ItemWatcher {
         });
         runOnce();
         this.timer = setInterval(runOnce, intervalMs);
+        const createdRun = createNonOverlappingRunner({
+            status: this.createdLane,
+            run: async () => {
+                if (!this.bootstrapped || !this.running) return;
+                const now = Date.now();
+                const since = now - Math.max(overlapMs, 10 * 60000);
+                const items = await itemScanContext.run({priority: 4, until: new Date(now).toISOString()}, () =>
+                    withDetailPipeline(getTitleId(), os, async (details, pipeline) => {
+                        const found = [];
+                        for (const field of ["StartDate", "CreationDate"]) {
+                            found.push(...await fetchItemsSince(
+                                getTitleId(), os, field, new Date(since).toISOString(), itemsPerRequest, maxItems, details, pipeline
+                            ));
+                        }
+                        return found;
+                    }));
+                await this.commitCreated(items, eventBus, since, now);
+            },
+            onError: error => logger.error(`[ItemWatcher:created] ${error.message}`)
+        });
+        this.createdTimer = setInterval(createdRun, Math.max(10000, Number(process.env.ITEM_CREATED_WATCH_INTERVAL_MS) || 15000));
+        this.createdTimer.unref?.();
     }
 
     stop() {
@@ -649,6 +708,8 @@ class ItemWatcher {
         this.running = false;
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
+        clearInterval(this.createdTimer);
+        this.createdTimer = null;
     }
 }
 
@@ -656,6 +717,7 @@ const itemWatcher = new ItemWatcher();
 module.exports = {
     itemWatcher,
     _internals: {
+        ItemWatcher,
         classifyItemChange,
         parseFallbackOffset,
         makeFallbackOffset,

@@ -489,6 +489,7 @@ exports.getHealth = async (_req, res, next) => {
             },
             watchers,
             watcherOverview,
+            itemCreatedLane: {...itemWatcher.createdLane},
             cache: cacheInfo,
             runtime,
             config: configInfo,

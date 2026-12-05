@@ -63,14 +63,21 @@ function getSubscriptionWindow(item, subscriptionKey) {
     };
 }
 
-function getItemSubscriptionInfo(item, subscriptionKey) {
+function isSubscriptionActive(item, subscriptionKey, now = Date.now()) {
+    const def = SUBSCRIPTION_DEFS[subscriptionKey];
+    if (!def || !hasTag(item, def.tag)) return false;
+    const {startDate, endDate} = getSubscriptionWindow(item, subscriptionKey);
+    return (!startDate || Date.parse(startDate) <= now) && (!endDate || now < Date.parse(endDate));
+}
+
+function getItemSubscriptionInfo(item, subscriptionKey, now = Date.now()) {
     const def = SUBSCRIPTION_DEFS[subscriptionKey];
     if (!def) return null;
     return {
         key: def.key,
         label: def.label,
         tag: def.tag,
-        active: hasTag(item, def.tag),
+        active: isSubscriptionActive(item, subscriptionKey, now),
         ...getSubscriptionWindow(item, subscriptionKey)
     };
 }
@@ -102,6 +109,7 @@ function subscriptionFilter(subscriptionKey) {
 module.exports = {
     SUBSCRIPTION_DEFS,
     getItemSubscriptionInfo,
+    isSubscriptionActive,
     getSubscriptionIds,
     hasTag,
     itemDisplayProperties,

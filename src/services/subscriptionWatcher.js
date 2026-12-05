@@ -24,6 +24,7 @@ const {readJson, writeJsonAtomicAsync} = require("../utils/storage");
 const {stableHash} = require("../utils/hash");
 const {
     SUBSCRIPTION_DEFS,
+    isSubscriptionActive,
     getItemSubscriptionInfo,
     itemDisplayProperties,
     itemTags,
@@ -80,7 +81,6 @@ function hashSubscriptionItem(item, subscriptionKey) {
         Platforms: item?.Platforms || item?.platforms,
         Images: itemImages(item).map(i => [i.Tag || i.tag, i.Type || i.type, i.Url || i.url]),
         DisplayProperties: itemDisplayProperties(item),
-        ETag: item?.ETag || item?.etag,
         LastModifiedDate: lastModifiedDateOf(item),
         StartDate: startDateOf(item),
         CreationDate: creationDateOf(item),
@@ -93,12 +93,13 @@ function sanitizeWatcherItem(item) {
     return sanitizeCatalogItem(item, {exposeSensitive: sensitiveEventFieldsEnabled()});
 }
 
-function serializeState(state) {
+function serializeState(state, memberships = {}) {
     const out = {};
     for (const key of Object.keys(SUBSCRIPTION_DEFS)) {
         const entries = state[key] instanceof Map ? state[key] : new Map();
         out[key] = Array.from(entries.values()).filter(item => itemId(item)).map(sanitizeWatcherItem);
     }
+    out.__memberships = memberships;
     return out;
 }
 
@@ -119,16 +120,17 @@ function loadPersistedState() {
     try {
         const filePath = stateFilePath();
         if (!fs.existsSync(filePath)) return {state: deserializeState({}), loaded: false};
-        return {state: deserializeState(readJson(filePath, {})), loaded: true};
+        const raw = readJson(filePath, {});
+        return {state: deserializeState(raw), memberships: raw.__memberships || {}, loaded: true};
     } catch (err) {
         logger.warn(`[SubscriptionWatcher] failed to load state file: ${err.message}`);
         throw err;
     }
 }
 
-async function savePersistedState(state) {
+async function savePersistedState(state, memberships = {}) {
     try {
-        await writeJsonAtomicAsync(stateFilePath(), serializeState(state));
+        await writeJsonAtomicAsync(stateFilePath(), serializeState(state, memberships));
     } catch (err) {
         logger.warn(`[SubscriptionWatcher] failed to save state file: ${err.message}`);
         throw err;
@@ -164,6 +166,21 @@ function diffSubscriptionItems(previousMap, currentItems, subscriptionKey) {
     }
 
     return {currentMap, added, removed, updated};
+}
+
+function activeMembershipIds(items, key, now = Date.now()) {
+    return [...items].filter(item => isSubscriptionActive(item, key, now)).map(itemId).filter(Boolean).sort();
+}
+
+function diffActiveMembership(previousItems, currentItems, key, checkpoint, now = Date.now()) {
+    const before = new Set(checkpoint?.ids || activeMembershipIds(previousItems.values(), key, now));
+    const ids = activeMembershipIds(currentItems.values(), key, now);
+    const after = new Set(ids);
+    return {
+        checkpoint: {ids, evaluatedAt: now},
+        added: ids.filter(id => !before.has(id)).map(id => currentItems.get(id)),
+        removed: [...before].filter(id => !after.has(id)).map(id => previousItems.get(id) || currentItems.get(id)).filter(Boolean)
+    };
 }
 
 function projectSubscriptionItem(item, subscriptionKey) {
@@ -202,6 +219,33 @@ class SubscriptionWatcher {
         this.state = deserializeState({});
         this.bootstrapped = false;
         this.suppressInitialChanges = true;
+        this.memberships = {};
+    }
+
+    async applyMembership(key, currentMap, eventBus, now = Date.now()) {
+        const previous = this.state[key] || new Map();
+        const change = diffActiveMembership(previous, currentMap, key, this.memberships[key], now);
+        const def = SUBSCRIPTION_DEFS[key];
+        for (const action of ["added", "removed"]) {
+            if (!change[action].length || this.suppressInitialChanges) continue;
+            eventBus.emit(subscriptionEventName(key, action), {
+                ts: now, subscription: {key: def.key, label: def.label, tag: def.tag},
+                count: change[action].length, items: projectSubscriptionItems(change[action], key)
+            });
+        }
+        const nextState = {...this.state, [key]: currentMap};
+        const nextMemberships = {...this.memberships, [key]: change.checkpoint};
+        await savePersistedState(nextState, nextMemberships);
+        this.state = nextState;
+        this.memberships = nextMemberships;
+    }
+
+    hasDueMembership(now = Date.now()) {
+        if (!this.bootstrapped) return false;
+        return Object.keys(SUBSCRIPTION_DEFS).some(key => {
+            const change = diffActiveMembership(this.state[key], this.state[key], key, this.memberships[key], now);
+            return change.added.length || change.removed.length;
+        });
     }
 
     start(eventBus) {
@@ -216,10 +260,15 @@ class SubscriptionWatcher {
             if (!this.bootstrapped) {
                 const persisted = loadPersistedState();
                 this.state = persisted.state;
+                this.memberships = persisted.memberships || {};
                 this.bootstrapped = true;
                 this.suppressInitialChanges = !persisted.loaded;
             }
 
+            for (const key of Object.keys(SUBSCRIPTION_DEFS)) {
+                const change = diffActiveMembership(this.state[key], this.state[key], key, this.memberships[key]);
+                if (change.added.length || change.removed.length) await this.applyMembership(key, this.state[key], eventBus);
+            }
             let successfulRefreshes = 0;
             for (const key of Object.keys(SUBSCRIPTION_DEFS)) {
                 const def = SUBSCRIPTION_DEFS[key];
@@ -232,7 +281,7 @@ class SubscriptionWatcher {
                     continue;
                 }
                 const previous = this.state[key] || new Map();
-                const {currentMap, added, removed, updated} = diffSubscriptionItems(previous, items, key);
+                const {currentMap, updated} = diffSubscriptionItems(previous, items, key);
 
                 eventBus.emit(subscriptionEventName(key, "snapshot"), {
                     ts: Date.now(),
@@ -240,24 +289,6 @@ class SubscriptionWatcher {
                     count: items.length,
                     items: projectSubscriptionItems(items, key)
                 });
-
-                if (added.length && !this.suppressInitialChanges) {
-                    eventBus.emit(subscriptionEventName(key, "added"), {
-                        ts: Date.now(),
-                        subscription: {key: def.key, label: def.label, tag: def.tag},
-                        count: added.length,
-                        items: projectSubscriptionItems(added, key)
-                    });
-                }
-
-                if (removed.length && !this.suppressInitialChanges) {
-                    eventBus.emit(subscriptionEventName(key, "removed"), {
-                        ts: Date.now(),
-                        subscription: {key: def.key, label: def.label, tag: def.tag},
-                        count: removed.length,
-                        items: projectRemovedSubscriptionItems(removed, key)
-                    });
-                }
 
                 if (updated.length && !this.suppressInitialChanges) {
                     eventBus.emit(subscriptionEventName(key, "updated"), {
@@ -267,9 +298,7 @@ class SubscriptionWatcher {
                         items: projectUpdatedSubscriptionItems(updated, key)
                     });
                 }
-                const nextState = {...this.state, [key]: currentMap};
-                await savePersistedState(nextState);
-                this.state = nextState;
+                await this.applyMembership(key, currentMap, eventBus);
                 successfulRefreshes += 1;
             }
 
@@ -288,6 +317,10 @@ class SubscriptionWatcher {
         });
         runOnce();
         this.timer = setInterval(runOnce, intervalMs);
+        this.membershipTimer = setInterval(() => {
+            if (this.hasDueMembership()) runOnce();
+        }, 1000);
+        this.membershipTimer.unref?.();
     }
 
     stop() {
@@ -295,6 +328,8 @@ class SubscriptionWatcher {
         this.running = false;
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
+        clearInterval(this.membershipTimer);
+        this.membershipTimer = null;
     }
 }
 
@@ -303,6 +338,9 @@ const subscriptionWatcher = new SubscriptionWatcher();
 module.exports = {
     subscriptionWatcher,
     _internals: {
+        SubscriptionWatcher,
+        activeMembershipIds,
+        diffActiveMembership,
         deserializeState,
         diffSubscriptionItems,
         hashSubscriptionItem,

@@ -49,6 +49,8 @@ const mpFeaturedServers = require("./routes/marketplace/featured-servers");
 const mpFeaturedPersona = require("./routes/marketplace/featured-persona");
 const mpMcToken = require("./routes/marketplace/mc-token");
 const mpSales = require("./routes/marketplace/sales");
+const mpDevComparison = require("./routes/marketplace/dev-comparison");
+const {devComparisonService} = require("./services/devComparisonService");
 const mpSearchAdvanced = require("./routes/marketplace/search-advanced");
 const mpRecommendations = require("./routes/marketplace/recommendations");
 const mpStats = require("./routes/marketplace/stats");
@@ -469,6 +471,7 @@ app.use("/marketplace/featured-servers", cacheHeaders(300, 1200), mpFeaturedServ
 app.use("/marketplace/featured-content", cacheHeaders(300, 1200), mpFeaturedPersona);
 app.use("/marketplace/mc-token", enforceSensitiveMarketplaceAuth, cacheHeaders(60, 300), mpMcToken);
 app.use("/marketplace/sales", cacheHeaders(60, 300), mpSales);
+app.use("/marketplace/dev-comparison", cacheHeaders(30, 180), mpDevComparison);
 app.use("/marketplace/search/advanced", cacheHeaders(60, 300), mpSearchAdvanced);
 app.use("/marketplace/recommendations", cacheHeaders(60, 300), mpRecommendations);
 app.use("/marketplace", cacheHeaders(60, 300), mpStats);
@@ -511,6 +514,10 @@ app.listen(port, async () => {
     }
     initSseHub(eventBus);
     initWebhookDispatcher(eventBus);
+    if (process.env.ENABLE_DEV_COMPARISON_WATCHER !== "false") {
+        devComparisonService.start(eventBus);
+        logger.info("Development comparison watcher started");
+    }
     require("./services/catalogIndexStore").startCatalogIndexSync(logger);
 
     if (process.env.ENABLE_SALES_WATCHER === "true") {

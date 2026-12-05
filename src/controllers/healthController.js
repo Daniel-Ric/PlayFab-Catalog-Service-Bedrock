@@ -16,6 +16,7 @@ const os = require("os");
 const {dataCache, sessionCache} = require("../config/cache");
 const {sendPlayFabRequest, getStoreItems, getSession} = require("../utils/playfab");
 const {resolveTitle} = require("../utils/titles");
+const {devComparisonService} = require("../services/devComparisonService");
 const {salesWatcher} = require("../services/salesWatcher");
 const {itemWatcher} = require("../services/itemWatcher");
 const {subscriptionWatcher} = require('../services/subscriptionWatcher');
@@ -136,7 +137,10 @@ function watcherDetails(w, envPrefix, enabledBool) {
     let intervalMs = null;
     let extra = {};
 
-    if (envPrefix === "SALES") {
+    if (envPrefix === "DEV_COMPARISON") {
+        intervalMs = devComparisonService.intervalMs;
+        extra = {progress: devComparisonService.progress, comparedAt: devComparisonService.snapshot?.comparedAt || null};
+    } else if (envPrefix === "SALES") {
         intervalMs = readIntEnv("SALES_WATCH_INTERVAL_MS", 30000);
     } else if (envPrefix === "ITEM") {
         intervalMs = readIntEnv("ITEM_WATCH_INTERVAL_MS", 30000);
@@ -453,6 +457,7 @@ exports.getHealth = async (_req, res, next) => {
         const configInfo = getConfigInfo();
 
         const watchers = {
+            devComparisonWatcher: watcherDetails(devComparisonService, "DEV_COMPARISON", process.env.ENABLE_DEV_COMPARISON_WATCHER !== "false"),
             salesWatcher: watcherDetails(salesWatcher, "SALES", configInfo.watchersEnabled.sales),
             itemWatcher: watcherDetails(itemWatcher, "ITEM", configInfo.watchersEnabled.item),
             contentUpdateWatcher: watcherDetails(contentUpdateWatcher, "CONTENT_UPDATE", configInfo.watchersEnabled.contentUpdate),

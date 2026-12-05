@@ -27,6 +27,7 @@ const EVENT_NAMES = Object.freeze([
     "realms.plus.updated",
     "sale.snapshot",
     "sale.update",
+    "catalog.dev.updated",
     "price.changed",
     "creator.trending",
     "creator.partners.snapshot",

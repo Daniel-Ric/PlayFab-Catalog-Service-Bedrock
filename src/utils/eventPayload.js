@@ -52,6 +52,9 @@ function getCreatorNamesFromPayload(eventName, payload) {
     if (!payload) return [];
     const names = new Set();
     const ev = String(eventName || "");
+    if (ev === "catalog.dev.updated") {
+        addCreatorNamesFromItems(names, [...(payload.comparison?.prod || []), ...(payload.comparison?.dev || []), ...(payload.comparison?.stage || [])]);
+    }
 
     if (Array.isArray(payload.items)) {
         if (isUpdatedItemListEvent(ev)) {

@@ -17,8 +17,13 @@ class CatalogIndexStore {
     }
     reload() {
         const snapshotPath = path.join(this.directory, "snapshot.json");
-        this.snapshotModified = fs.existsSync(snapshotPath) ? fs.statSync(snapshotPath).mtimeMs : 0;
+        const modified = fs.existsSync(snapshotPath) ? fs.statSync(snapshotPath).mtimeMs : 0;
+        if (this.index && modified === this.snapshotModified) {
+            this.readSyncState();
+            return;
+        }
         this.index = new CatalogOfferIndex(readJson(snapshotPath, null), {now: this.now});
+        this.snapshotModified = modified;
         this.readSyncState();
     }
     readSyncState() {

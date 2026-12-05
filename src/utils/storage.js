@@ -14,68 +14,80 @@
 
 const fs = require("fs");
 const path = require("path");
-const {Worker} = require("node:worker_threads");
-
-let worker;
-let sequence = 0;
-const pendingWrites = new Map();
+const {randomUUID} = require("node:crypto");
 
 function ensureDir(p) {
-    const dir = path.dirname(p);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, {recursive: true});
+    fs.mkdirSync(path.dirname(p), {recursive: true});
 }
 
 function readJson(p, fallback) {
     if (!fs.existsSync(p)) return fallback;
-    const raw = fs.readFileSync(p, "utf8");
-    return JSON.parse(raw);
+    return JSON.parse(fs.readFileSync(p, "utf8"));
 }
 
 function writeJsonAtomic(p, obj) {
     ensureDir(p);
-    const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), "utf8");
-    fs.renameSync(tmp, p);
+    const tmp = `${p}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+        fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), "utf8");
+        fs.renameSync(tmp, p);
+    } finally {
+        fs.rmSync(tmp, {force: true});
+    }
 }
 
-function writeJsonAtomicAsync(p, obj) {
-    const entries = Array.isArray(obj) ? obj.length : Object.values(obj || {}).reduce((count, value) => count + (Array.isArray(value) ? value.length : 1), 0);
-    if (entries < 256) {
-        writeJsonAtomic(p, obj);
-        return Promise.resolve();
-    }
-    if (!worker) {
-        const current = new Worker(path.join(__dirname, "storageWorker.js"));
-        worker = current;
-        current.on("message", ({id, error}) => {
-            const pending = pendingWrites.get(id);
-            if (!pending) return;
-            pendingWrites.delete(id);
-            if (error) pending.reject(Object.assign(new Error(error.message), {code: error.code}));
-            else pending.resolve();
-            if (!pendingWrites.size) current.unref();
-        });
-        const fail = error => {
-            if (worker !== current) return;
-            worker = null;
-            for (const pending of pendingWrites.values()) pending.reject(error);
-            pendingWrites.clear();
-        };
-        current.on("error", fail);
-        current.on("exit", code => fail(new Error(`Storage worker exited with code ${code}`)));
-    }
-    return new Promise((resolve, reject) => {
-        const id = ++sequence;
-        pendingWrites.set(id, {resolve, reject});
-        worker.ref();
-        try {
-            worker.postMessage({id, file: path.resolve(p), value: obj});
-        } catch (error) {
-            pendingWrites.delete(id);
-            if (!pendingWrites.size) worker.unref();
-            reject(error);
+function* jsonChunks(value) {
+    if (Array.isArray(value)) {
+        yield "[";
+        for (let i = 0; i < value.length; i++) {
+            if (i) yield ",";
+            yield JSON.stringify(value[i]) ?? "null";
         }
-    });
+        yield "]";
+    } else if (value && Object.getPrototypeOf(value) === Object.prototype && !value.toJSON) {
+        yield "{";
+        let first = true;
+        for (const key of Object.keys(value)) {
+            const item = value[key];
+            if (item === undefined || typeof item === "function" || typeof item === "symbol") continue;
+            if (!first) yield ",";
+            first = false;
+            yield JSON.stringify(key) + ":";
+            yield* jsonChunks(item);
+        }
+        yield "}";
+    } else {
+        const encoded = JSON.stringify(value);
+        if (encoded === undefined) throw new TypeError("Value is not JSON serializable");
+        yield encoded;
+    }
+}
+
+async function writeJsonAtomicAsync(p, obj) {
+    ensureDir(p);
+    const tmp = `${p}.${process.pid}.${randomUUID()}.tmp`;
+    let handle;
+    try {
+        handle = await fs.promises.open(tmp, "wx");
+        let batch = [];
+        let bytes = 0;
+        for (const chunk of jsonChunks(obj)) {
+            batch.push(chunk);
+            bytes += chunk.length;
+            if (bytes >= 64 * 1024) {
+                await handle.writeFile(batch.join(""), "utf8");
+                batch = [];
+                bytes = 0;
+            }
+        }
+        if (batch.length) await handle.writeFile(batch.join(""), "utf8");
+        await handle.close();
+        handle = null;
+        await fs.promises.rename(tmp, p);
+    } finally {
+        if (handle) await handle.close();
+        await fs.promises.rm(tmp, {force: true});
+    }
 }
 
 module.exports = {readJson, writeJsonAtomic, writeJsonAtomicAsync};

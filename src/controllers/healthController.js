@@ -257,6 +257,7 @@ function getCacheInfo() {
             max: readIntEnv("DATA_CACHE_MAX", 20000),
             ttlMsDefault: DATA_TTL_MS,
             size: dataCache ? dataCache.size : undefined,
+            memory: dataCache ? dataCache.memory : undefined,
             metrics: dataCache ? dataCache.metrics : undefined
         }
     };

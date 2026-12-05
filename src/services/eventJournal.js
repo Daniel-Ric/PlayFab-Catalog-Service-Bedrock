@@ -54,6 +54,16 @@ class EventJournal {
                 throw error;
             } finally { fs.closeSync(handle); }
         }
+        if (this.file) {
+            try {
+                const items = Array.isArray(record.data?.items) ? record.data.items : [];
+                const metadata = {id: record.id, time: record.time, event: record.event,
+                    count: record.data?.count ?? items.length,
+                    itemIds: [...new Set(items.map(item => item?.id || item?.Id || item?.after?.id || item?.after?.Id).filter(Boolean))]};
+                const day = new Date(record.time).toISOString().slice(0, 10);
+                fs.appendFileSync(`${this.file}.audit-${day}.jsonl`, JSON.stringify(metadata) + '\n');
+            } catch (error) { logger.warn(`[EventJournal] audit metadata failed: ${error.message}`); }
+        }
         const size = Buffer.byteLength(serialized);
         this.bytes += size + (this.records.length ? 1 : 0);
         this.records.push(record);

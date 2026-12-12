@@ -272,6 +272,8 @@ test('Featured watcher rejects malformed layouts before changing state or writin
     await settled(watcher);
     const baseline = fs.readFileSync(file, 'utf8');
     for (response of [
+        'not a layout',
+        {result: {}, metadata: {items: []}},
         {error: 'not a layout'},
         {error: 'upstream unavailable', items: []},
         {result: {rows: 'invalid'}, metadata: {items: []}},

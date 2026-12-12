@@ -30,18 +30,21 @@ function parseFeaturedLayout(response) {
     let hasItems = false;
     const invalid = () => { throw new Error("Invalid featured persona layout."); };
 
-    function copy(value, depth) {
-        if (depth > 64) invalid();
+    function copyValue(value, depth, inPage) {
         if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) {
             return value;
         }
-        if (Array.isArray(value)) return value.map(entry => copy(entry, depth + 1));
-        if (typeof value !== "object") invalid();
+        return copyContainer(value, depth, inPage);
+    }
+
+    function copyContainer(value, depth, inPage) {
+        if (depth > 64 || !value || typeof value !== "object") invalid();
+        if (Array.isArray(value)) return value.map(entry => copyValue(entry, depth + 1, inPage));
 
         const result = {};
         for (const [key, entry] of Object.entries(value)) {
             if (key === "__proto__" || key === "constructor" || key === "prototype") invalid();
-            if (key === "items") {
+            if (inPage && key === "items") {
                 if (!Array.isArray(entry)) invalid();
                 for (const item of entry) {
                     const id = featuredItemId(item);
@@ -49,15 +52,17 @@ function parseFeaturedLayout(response) {
                 }
                 hasItems = true;
             }
-            result[key] = copy(entry, depth + 1);
+            result[key] = depth === 0 && key === "result"
+                ? copyContainer(entry, depth + 1, true)
+                : copyValue(entry, depth + 1, inPage);
         }
         return result;
     }
 
     if (!response || typeof response !== "object" || response.error) invalid();
-    const layout = copy(response, 0);
-    const page = Object.hasOwn(layout, "result") ? layout.result : layout;
-    if (!page || typeof page !== "object" || page.error || !hasItems) invalid();
+    const layout = copyContainer(response, 0, !Object.hasOwn(response, "result"));
+    const page = layout.result ?? layout;
+    if (page.error || !hasItems) invalid();
     if (page.rows !== undefined) {
         if (!Array.isArray(page.rows)) invalid();
         for (const row of page.rows) {

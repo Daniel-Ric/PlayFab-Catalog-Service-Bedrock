@@ -19,7 +19,7 @@ const {stableHash} = require("../utils/hash");
 const {createNonOverlappingRunner} = require("../utils/watcherRun");
 const {projectCatalogItem} = require("../utils/projectors");
 const {sanitizeCatalogItem, sensitiveEventFieldsEnabled} = require("../utils/catalogSanitizer");
-const {readJson, writeJsonAtomicAsync} = require("../utils/storage");
+const {readJson, writeJsonAtomicAsync, writeJsonArrayAtomicAsync} = require("../utils/storage");
 const {WatcherCursor} = require("../utils/watcherCursor");
 const {_internals: itemWatcherInternals} = require("./itemWatcher");
 const {sendPlayFabRequest} = require("../utils/playfab");
@@ -232,12 +232,12 @@ function normalizeRelease(release, options) {
     }};
 }
 
-function serializeState(state, options = eventExposureOptions()) {
-    return Array.from(state.entries()).map(([id, entry]) => {
+function* serializedStateRecords(state, options = eventExposureOptions()) {
+    for (const [id, entry] of state) {
         const sourceItem = entry.item || entry.raw || null;
         const revision = normalizeStoredRevision(entry.revision, options)
             || (sourceItem ? contentRevisionOf(sourceItem, options) : null);
-        return {
+        const record = {
             id,
             hash: revision ? stableHash(contentRevisionIdentity(revision)) : entry.hash,
             revision,
@@ -246,7 +246,12 @@ function serializeState(state, options = eventExposureOptions()) {
             pending: normalizePending(entry.pending, options),
             release: normalizeRelease(entry.release, options)
         };
-    }).filter(entry => entry.id && entry.hash);
+        if (record.id && record.hash) yield record;
+    }
+}
+
+function serializeState(state, options = eventExposureOptions()) {
+    return Array.from(serializedStateRecords(state, options));
 }
 
 function deserializeState(entries, options = eventExposureOptions()) {
@@ -358,7 +363,7 @@ function loadPersistedState() {
 
 async function savePersistedState(state) {
     try {
-        await writeJsonAtomicAsync(stateFilePath(), serializeState(state));
+        await writeJsonArrayAtomicAsync(stateFilePath(), serializedStateRecords(state));
     } catch (err) {
         logger.warn(`[ContentUpdateWatcher] failed to save state file: ${err.message}`);
         throw err;
@@ -731,6 +736,7 @@ module.exports = {
         scanContentItems,
         snapshotContentItem,
         serializeState,
+        serializedStateRecords,
         deserializeState
     }
 };

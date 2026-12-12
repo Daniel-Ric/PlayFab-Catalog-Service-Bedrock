@@ -97,7 +97,9 @@ function changed(left, right) {
 function incompatible(before, after, input) {
     if (!before || !after) return false;
     if (before.type && after.type && before.type !== after.type) return true;
-    if (input && before.nullable && !after.nullable) return true;
+    if ((input && before.nullable && !after.nullable) || (!input && !before.nullable && after.nullable)) return true;
+    if (!input && before.enum && (!after.enum || after.enum.some(value => !before.enum.includes(value)))) return true;
+    if (before.format && after.format && before.format !== after.format) return true;
     if (input && after.additionalProperties === false && before.additionalProperties !== false) return true;
     if (input && after.pattern && before.pattern !== after.pattern) return true;
     if (input && ["minLength", "minimum", "minItems"].some(key => after[key] > (before[key] ?? -Infinity))) return true;

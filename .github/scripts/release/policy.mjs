@@ -72,10 +72,10 @@ export function baselines(tags) {
     }) : stable;
     if (!base) throw new Error("Merge the stable branch into preview to establish a release baseline");
     git("merge-base", "--is-ancestor", base, sha);
-    return {stable, base};
+    return {stable, base, tags};
 }
 
-export function nextTag(stable, base, bump, run, override = "") {
+export function nextTag(stable, base, bump, tags, override = "") {
     let [major, minor, patch] = parts(stable);
     if (bump === "major") {
         major++;
@@ -87,12 +87,18 @@ export function nextTag(stable, base, bump, run, override = "") {
         patch++;
     }
     let tag = `v${major}.${minor}.${patch}`;
-    if (compare(base, tag) > 0) tag = base.split("-")[0];
+    const previous = preview ? tags.find(value => value.includes("-preview.")) : null;
+    const floor = previous && compare(previous, base) > 0 ? previous : base;
+    if (compare(floor, tag) > 0) tag = floor.split("-")[0];
     if (override) {
         if (override.includes("-") || compare("v" + override, tag) < 0) throw new Error("Version below required bump");
         tag = "v" + override;
     }
-    if (preview) tag += `-preview.${run}`;
-    if (compare(tag, base) <= 0) throw new Error("Release version must increase");
+    if (preview) {
+        const last = tags.find(value => value.startsWith(tag + "-preview."));
+        const sequence = last ? parts(last)[3] + 1n : 1n;
+        tag += `-preview.${sequence}`;
+    }
+    if (compare(tag, floor) <= 0) throw new Error("Release version must increase");
     return tag;
 }

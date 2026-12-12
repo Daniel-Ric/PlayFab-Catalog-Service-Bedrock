@@ -497,6 +497,7 @@ Response:
 | GET    | `/marketplace/resolve/friendly/:alias/:friendlyId` | Resolve FriendlyId → item (+refs)      |
 | GET    | `/marketplace/summary/:alias`                      | Compact list (id/title/links)          |
 | GET    | `/marketplace/compare/:creatorName`                | Compare a creator across titles        |
+| GET    | `/marketplace/dev-comparison`                      | Compare DEV and STAGE offers with PROD  |
 | GET    | `/marketplace/featured-servers`                    | Curated featured servers               |
 | GET    | `/marketplace/featured-content`                    | Featured persona items                 |
 | GET    | `/marketplace/mc-token`                           | MC token for primary title             |
@@ -741,6 +742,12 @@ Compact list for link rendering:
 #### `GET /marketplace/compare/:creatorName`
 
 Compare one creator across **all configured titles** in `titles.json`. Returns `{ [alias]: items[] }`.
+
+#### `GET /marketplace/dev-comparison`
+
+Compare DEV and STAGE offers with PROD by offer ID or FriendlyId. Filter by `environment` (`dev` or `stage`), `kind` (`dev-only`, `stage-only` or `name-different`), `creator` or `contentType`. Use `page` and `pageSize` or `skip` and `limit` for pagination.
+
+The endpoint returns HTTP 503 until the first complete scan. Check `comparedAt`, `stale` and `refreshing` for snapshot freshness. After the initial baseline, new or changed findings emit `catalog.dev.updated`.
 
 #### `GET /marketplace/featured-servers`
 

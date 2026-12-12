@@ -1,0 +1,58 @@
+/marketplace/dev-comparison:
+  get:
+    tags: [Marketplace]
+    summary: Compare development and staging marketplace offers against production
+    description: >-
+      Returns the last complete background comparison of all visible marketplace content types.
+      Matches by offerId or FriendlyId, never by internal catalog ID or name. Compares DEV and STAGE separately against PROD. Includes development-only and staging-only
+      offers and offers with different neutral names. Duplicate offer variants are retained; records
+      without an offer key are counted as unmatched. The first complete scan establishes a silent baseline.
+      Later new or changed discrepancies emit catalog.dev.updated through the existing event stream.
+      Internal entitlement records (shell_*), stores and currencies are excluded.
+      firstObservedAt, lastChangedAt and lastFindingAt refer to actual observations by this service,
+      never inferred historical detection dates. recentFindings retains the last 100 nonempty scan summaries.
+      Each result identifies its environment (dev or stage); STAGE results include stage and stageNames.
+      Existing DEV-only snapshots establish a silent STAGE baseline on the first upgraded scan.
+      Results refresh every six hours. An incomplete scan never replaces the last complete snapshot.
+    security:
+      - BearerAuth: []
+    parameters:
+      - in: query
+        name: kind
+        schema: {type: string, enum: [dev-only, stage-only, name-different]}
+      - in: query
+        name: environment
+        schema: {type: string, enum: [dev, stage]}
+      - in: query
+        name: creator
+        schema: {type: string, maxLength: 200}
+      - in: query
+        name: contentType
+        schema: {type: string, maxLength: 100}
+      - in: query
+        name: page
+        schema: {type: integer, minimum: 1}
+      - in: query
+        name: pageSize
+        schema: {type: integer, minimum: 1, maximum: 100}
+      - in: query
+        name: skip
+        schema: {type: integer, minimum: 0}
+      - in: query
+        name: limit
+        schema: {type: integer, minimum: 1, maximum: 1000}
+    responses:
+      '200':
+        description: Last complete comparison; optional pagination follows the existing items/meta contract.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevComparisonResponse'
+      '304':
+        description: ETag unchanged.
+      '400':
+        description: Invalid query parameters.
+      '401':
+        description: Authentication required.
+      '503':
+        description: The initial complete comparison is not yet available. Watcher progress is available in health.

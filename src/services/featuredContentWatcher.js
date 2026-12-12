@@ -26,6 +26,52 @@ function featuredItemId(item) {
     return item.id || item.Id || item.itemId || item.ItemId || null;
 }
 
+function parseFeaturedLayout(response) {
+    let hasItems = false;
+    const invalid = () => { throw new Error("Invalid featured persona layout."); };
+
+    function copyValue(value, depth, inPage) {
+        if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) {
+            return value;
+        }
+        return copyContainer(value, depth, inPage);
+    }
+
+    function copyContainer(value, depth, inPage) {
+        if (depth > 64 || !value || typeof value !== "object") invalid();
+        if (Array.isArray(value)) return value.map(entry => copyValue(entry, depth + 1, inPage));
+
+        const result = {};
+        for (const [key, entry] of Object.entries(value)) {
+            if (key === "__proto__" || key === "constructor" || key === "prototype") invalid();
+            if (inPage && key === "items") {
+                if (!Array.isArray(entry)) invalid();
+                for (const item of entry) {
+                    const id = featuredItemId(item);
+                    if (!(typeof id === "string" && id.trim()) && !Number.isSafeInteger(id)) invalid();
+                }
+                hasItems = true;
+            }
+            result[key] = depth === 0 && key === "result"
+                ? copyContainer(entry, depth + 1, true)
+                : copyValue(entry, depth + 1, inPage);
+        }
+        return result;
+    }
+
+    if (!response || typeof response !== "object" || response.error) invalid();
+    const layout = copyContainer(response, 0, !Object.hasOwn(response, "result"));
+    const page = layout.result ?? layout;
+    if (page.error || !hasItems) invalid();
+    if (page.rows !== undefined) {
+        if (!Array.isArray(page.rows)) invalid();
+        for (const row of page.rows) {
+            if (!row || typeof row !== "object" || !Array.isArray(row.components)) invalid();
+        }
+    }
+    return layout;
+}
+
 function normalizeId(id) {
     if (id === undefined || id === null || id === "") return null;
     return String(id);
@@ -401,7 +447,7 @@ class FeaturedContentWatcher {
                 }
             }
             const titleId = getTitleId();
-            const payload = await fetchFeaturedPersona(titleId);
+            const payload = parseFeaturedLayout(await fetchFeaturedPersona(titleId));
             const entries = collectFeaturedItemEntries(payload);
             const currentItemIds = uniqueIdsFromEntries(entries);
             const currentItemIdsSet = new Set(currentItemIds);

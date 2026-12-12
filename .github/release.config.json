@@ -1,0 +1,8 @@
+{
+  "name": "PlayFab Catalog Service Bedrock",
+  "stable": "main",
+  "prefix": "PlayFab",
+  "spec": "src/config/swagger.js",
+  "docs": "readme.md",
+  "postman": "PlayFab Service - VMC.postman_collection.json"
+}

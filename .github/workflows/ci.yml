@@ -2,19 +2,26 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: ["**"]
   pull_request:
-    branches:
-      - main
+    branches: [main, preview]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish after validation
+        type: boolean
+        default: false
+      version:
+        description: Optional X.Y.Z override at or above the computed version
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
@@ -22,25 +29,71 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version:
-          - "22"
-          - "24"
-
+        node-version: ["22", "24"]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
+      - run: npm ci --no-audit --no-fund --loglevel=error
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=critical
 
-      - name: Install from lockfile
-        run: npm ci --no-audit --no-fund --loglevel=error
+  prepare:
+    needs: validate
+    if: >-
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/preview') &&
+      ((github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip release]')) ||
+      github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+      - name: Compare API contracts and prepare release notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: node .github/scripts/release/prepare.mjs prepare
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-plan
+          path: release-plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
-      - name: Tests
-        run: npm test
-
-      - name: Dependency audit
-        run: npm audit --omit=dev --audit-level=critical
+  release:
+    name: Publish ${{ github.ref_name == 'preview' && 'Preview' || 'Stable' }}
+    needs: prepare
+    if: (github.event_name == 'push' || inputs.publish) && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ github.repository }}
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-plan
+      - name: Verify branch, tag and release before publication
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/scripts/release/publish.mjs

@@ -1,5 +1,21 @@
 # Changelog
 
+## 18.0.1 (2026-12-12)
+
+### Security
+
+- Replace yamljs to remove vulnerable glob dependency (deps)
+- Validate journal events and reject oversized records (sse)
+
+### Dependencies
+
+| Package | Previous | Updated |
+| --- | --- | --- |
+| `js-yaml` | `—` | `4.3.2` |
+| `yamljs` | `0.3.0` | `—` |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v18.0.0...v18.0.1) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v18.0.1/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v18.0.1/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 18.0.0 (2026-12-12)
 
 ### Breaking changes

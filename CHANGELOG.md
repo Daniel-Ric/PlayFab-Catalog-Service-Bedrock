@@ -1,5 +1,25 @@
 # Changelog
 
+## 17.9.8 (2026-12-12)
+
+### Documentation
+
+- Explain preview testing and stable promotion
+
+### Build and maintenance
+
+- Publish grouped release notes for preview and stable channels
+
+### Dependencies
+
+| Package | Previous | Updated |
+| --- | --- | --- |
+| `axios` | `1.21.1` | `1.22.0` |
+| `inquirer` | `14.3.1` | `14.3.2` |
+| `undici` | `8.14.0` | `8.14.1` |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v17.9.7...v17.9.8) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v17.9.8/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v17.9.8/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 17.9.7 (2026-12-05)
 
 ### Summary

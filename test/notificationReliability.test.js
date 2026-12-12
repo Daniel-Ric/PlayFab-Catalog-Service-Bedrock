@@ -255,6 +255,50 @@ test('400 initial search falls back; missing batch details are fetched individua
     await assert.rejects(loaded.module.probe.requestItems('title', 'iOS', '', '', null, 50), /Incomplete watcher details/);
 });
 
+test('Featured watcher rejects malformed layouts before changing state or writing SSE records', async t => {
+    const dir = temp(t);
+    const file = path.join(dir, 'featured.json');
+    const journalFile = path.join(dir, 'events.json');
+    const bus = new EventEmitter();
+    const hub = new SseHub({journal: new EventJournal({file: journalFile})});
+    hub.init(bus);
+    let response = {items: [{id: 'old'}]};
+    const loaded = loadWatcher('featuredContentWatcher.js', {FEATURED_CONTENT_WATCH_STATE_FILE: file}, {
+        '../config/logger': quiet, './featuredPersonaService': {fetchFeaturedPersona: async () => response}
+    }, Date.now);
+    const watcher = loaded.module.featuredContentWatcher;
+    t.after(() => watcher.stop());
+    watcher.start(bus);
+    await settled(watcher);
+    const baseline = fs.readFileSync(file, 'utf8');
+    for (response of [
+        {error: 'not a layout'},
+        {error: 'upstream unavailable', items: []},
+        {result: {rows: 'invalid'}, metadata: {items: []}},
+        {items: [{id: 'new', nested: JSON.parse('['.repeat(65) + '0' + ']'.repeat(65))}]},
+        {result: {rows: [{components: [{items: 'invalid'}]}]}},
+        {items: [{id: {value: 'invalid'}}]},
+        JSON.parse('{"items":[{"id":"new","__proto__":{"bad":true}}]}')
+    ]) {
+        await loaded.tick(watcher);
+        assert.match(watcher.lastError || '', /invalid featured/i);
+        assert.equal(fs.readFileSync(file, 'utf8'), baseline);
+        assert.equal(fs.existsSync(journalFile + '.jsonl'), false);
+    }
+    response = {result: {rows: [{components: [{items: [{id: 'new', title: 'New'}]}]}]}};
+    await loaded.tick(watcher);
+    const records = new EventJournal({file: journalFile}).replay('0').records;
+    assert.deepEqual(records.map(r => r.event), ['featured.content.added', 'featured.content.removed']);
+    assert.deepEqual(records[0].data.content, response);
+    assert.deepEqual(records[0].data.currentItemIds, ['new']);
+    assert.deepEqual(records[0].data.previousItemIds, ['old']);
+    await loaded.tick(watcher);
+    assert.equal(new EventJournal({file: journalFile}).replay('0').records.length, 2);
+    response = {items: []};
+    await loaded.tick(watcher);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)).ids, []);
+});
+
 test('Featured state survives restart and is not advanced if event publication fails', async t => {
     const file = path.join(temp(t), 'featured.json');
     let items = [{id: 'old', title: 'Old'}]; const events = []; let fail = false;

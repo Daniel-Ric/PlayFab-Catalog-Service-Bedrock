@@ -1,5 +1,40 @@
 # Changelog
 
+## 18.0.0 (2026-12-12)
+
+### Breaking changes
+
+- Install stable or preview releases interactively (version) — Tag lookups and automatic tag fallback now exclude prereleases by default. Clients that track preview tags must pass includePrerelease=true to GET /version.
+
+### Performance
+
+- Stream state records to atomic JSON files (watcher)
+- Release retained catalog index after expiry (catalog)
+
+### Improvements
+
+- Simplify development comparison refresh handling (catalog)
+
+### Documentation
+
+- Document development and staging offer comparisons (catalog)
+- Document offer availability and unavailable item IDs (sales)
+
+### Build and maintenance
+
+- Number previews per semantic version and detect incompatible API changes
+- Show the version alone in GitHub release titles
+
+### API changes
+
+| Method | Endpoint | Change |
+| --- | --- | --- |
+| `GET` | `/marketplace/sales` | Response schema changed |
+| `GET` | `/marketplace/sales/{alias}` | Response schema changed |
+| `GET` | `/marketplace/dev-comparison` | Compare development and staging marketplace offers against production |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v17.9.8...v18.0.0) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v18.0.0/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v18.0.0/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 17.9.8 (2026-12-12)
 
 ### Documentation

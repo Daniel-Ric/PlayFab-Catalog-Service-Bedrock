@@ -107,6 +107,12 @@ NODE_ENV=production LOG_LEVEL=info node src/index.js
 
 ---
 
+### Install a published release
+
+Stop the service and run `npm run update` in a clean Git clone with dependencies installed. Select **Stable** (`vX.Y.Z`) or **Preview** (`vX.Y.Z-preview.N`) with the arrow keys and press Enter. The menu shows the highest published version in each channel. Preview numbers restart for each version. Check the repository and tag before confirming, especially when switching to an older release. Press Escape to cancel.
+
+The updater verifies the tag against GitHub, checks out its exact commit in detached HEAD mode and runs `npm ci`. Local branches stay in place. Start the selected release with `npm start`. To resume development, switch back to your previous branch and run `npm ci` again. Older releases may lack the update command.
+
 ## Configuration (Environment)
 
 > **Required**: `JWT_SECRET` (>= 32 chars). Server exits if missing/too short.
@@ -145,7 +151,7 @@ PlayFab traffic is scheduled per title and endpoint. Interactive calls have prio
 | `UPDATE_CHECK_TIMEOUT_MS`   | `5000`                                      | GitHub API request timeout |
 | `UPDATE_CHECK_STARTUP_LOG`  | `true`                                      | Log the public GitHub update status after server startup |
 
-When `UPDATE_CHECK_STARTUP_LOG=true`, the listener is opened first and the banner is printed with a version block above the attribution line. The checker uses the public GitHub API without a token. Local SemVer Git tags at the current commit are preferred over `package.json`; if no local tag is available, a matching local commit and latest GitHub release/tag commit still counts as current.
+When `UPDATE_CHECK_STARTUP_LOG=true`, the listener is opened first and the banner is printed with a version block above the attribution line. The checker uses the public GitHub API without a token. Startup checks include prereleases for preview tags and untagged preview branches. Startup never installs updates. Local SemVer Git tags at the current commit are preferred over `package.json`; if no local tag is available, a matching local commit and latest GitHub release/tag commit still counts as current.
 
 ```text
 VERSION CHECK Update available
@@ -522,7 +528,7 @@ curl -s "http://localhost:3000/version" -H "Authorization: Bearer $TOKEN"
 Optional query parameters:
 
 * `refresh=true`: bypass the local update-check cache and revalidate against GitHub.
-* `includePrerelease=true`: include GitHub prereleases when checking releases.
+* `includePrerelease=true` includes prereleases when comparing release or tag versions. The API defaults to stable versions. Clients that previously relied on `source=tag` returning preview tags should use `/version?source=tag&includePrerelease=true` to keep receiving them.
 * `source=auto|release|tag`: choose the remote source. `auto` checks the latest release and falls back to tags when no release exists.
 
 Example response:

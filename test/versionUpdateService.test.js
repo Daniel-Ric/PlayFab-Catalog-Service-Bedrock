@@ -97,6 +97,7 @@ test("version service checks GitHub releases and reuses ETag cache", async () =>
     };
 
     const service = createVersionUpdateService({
+        root: __dirname,
         env: {
             UPDATE_CHECK_REPOSITORY: "example/project",
             UPDATE_CHECK_TTL_MS: "60000"
@@ -216,4 +217,39 @@ test("version service does not send authorization for public checks", async () =
 
     await service.getVersionStatus();
     assert.equal(authorizationHeader, undefined);
+});
+
+test("release channels use semantic versions across pages and ignore drafts and inconsistent flags", async () => {
+    const service = createVersionUpdateService({
+        root: __dirname, env: {},
+        fetchImpl: async url => {
+            if (url.endsWith("&page=1")) return mockResponse(200, [
+                {tag_name: "v2.1.0-preview.9", prerelease: true},
+                {tag_name: "v2.0.0", prerelease: false},
+                {tag_name: "v3.0.0", draft: true, prerelease: false},
+                {tag_name: "v3.0.0-preview.1", prerelease: false}
+            ], {link: '<next>; rel="next"'});
+            if (url.endsWith("&page=2")) return mockResponse(200, [
+                {tag_name: "v2.1.0-preview.10", prerelease: true},
+                {tag_name: "v2.0.1", prerelease: false}
+            ]);
+            throw new Error(url);
+        }
+    });
+    const channels = await service.getPublishedChannels();
+    assert.equal(channels.stable.tag_name, "v2.0.1");
+    assert.equal(channels.preview.tag_name, "v2.1.0-preview.10");
+});
+
+test("stable fallback excludes preview tags and explicit prerelease checks report their status", async () => {
+    const service = createVersionUpdateService({
+        root: __dirname, env: {},
+        fetchImpl: async url => url.endsWith("/releases/latest") ? mockResponse(404, {}) :
+            mockResponse(200, [{name: "v2.0.0-preview.10"}, {name: "v1.9.9"}])
+    });
+    const stable = await service.getVersionStatus();
+    assert.equal(stable.remote.latest.version, "1.9.9");
+    const preview = await service.getVersionStatus({source: "tag", includePrerelease: true});
+    assert.equal(preview.remote.latest.version, "2.0.0-preview.10");
+    assert.equal(preview.remote.latest.prerelease, true);
 });

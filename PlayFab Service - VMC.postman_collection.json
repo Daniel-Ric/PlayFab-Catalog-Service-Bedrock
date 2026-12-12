@@ -148,7 +148,7 @@
                   "key": "includePrerelease",
                   "value": "true",
                   "disabled": true,
-                  "description": "Include GitHub prereleases when checking releases."
+                  "description": "Include prereleases when comparing release or tag versions. Defaults to stable versions."
                 },
                 {
                   "key": "source",

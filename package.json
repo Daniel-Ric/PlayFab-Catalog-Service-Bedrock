@@ -9,6 +9,7 @@
   },
   "scripts": {
     "setup": "node src/scripts/setup.js",
+    "update": "node src/scripts/update.js",
     "bridge:token": "node src/scripts/generate-bridge-token.js",
     "test": "node src/scripts/run-node-tests.js",
     "wiki:generate": "node .github/scripts/generate-wiki.js",

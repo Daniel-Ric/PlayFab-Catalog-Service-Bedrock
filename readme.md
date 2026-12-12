@@ -794,11 +794,12 @@ Returns the Minecraft Services authorization token for the configured primary ti
 
 #### `GET /marketplace/sales` and `/marketplace/sales/:alias`
 
-Aggregate store sales (from `SearchStores` + `GetStoreItems`) with items resolved. Optional `?creator=<displayName>` filters to a single creator. Returns:
+Aggregate store sales with item details. Optional `?creator=<displayName>` filters to a single creator. Each item reports `availability` as `available` or `unavailable`. The top-level `unavailableItemIds` array lists distinct IDs whose details could not be resolved.
 
 ```json
 {
   "totalItems": 123,
+  "unavailableItemIds": [],
   "itemsPerCreator": { "Creator A": 10, "Creator B": 5 },
   "sales": {
     "storeId": {

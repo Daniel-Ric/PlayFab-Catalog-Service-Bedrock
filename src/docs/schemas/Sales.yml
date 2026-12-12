@@ -24,6 +24,9 @@ PriceAmount:
 SaleItem:
   type: object
   properties:
+    availability:
+      type: string
+      enum: [available, unavailable]
     id:
       type: string
     prices:
@@ -126,6 +129,10 @@ Sale:
 SalesOverview:
   type: object
   properties:
+    unavailableItemIds:
+      type: array
+      items:
+        type: string
     totalItems:
       type: integer
     itemsPerCreator:

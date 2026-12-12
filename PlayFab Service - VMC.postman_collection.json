@@ -4717,7 +4717,7 @@
                     }
                   ]
                 },
-                "description": "Return all active sales. Optional query: creator."
+                "description": "Return all active sales. Optional query: creator. Check item availability and the top-level unavailableItemIds array for unresolved references."
               },
               "response": []
             },
@@ -4801,7 +4801,7 @@
                     }
                   ]
                 },
-                "description": "Return active sales for the given title alias. Optional query: creator."
+                "description": "Return active sales for the given title alias. Optional query: creator. Check item availability and the top-level unavailableItemIds array for unresolved references."
               },
               "response": []
             }

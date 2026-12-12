@@ -1,5 +1,5 @@
 import {execFileSync} from "node:child_process";
-import {mkdtempSync, rmdirSync} from "node:fs";
+import {mkdtempSync, readFileSync, rmdirSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 
@@ -32,6 +32,14 @@ export function loadContracts(base, file) {
     try {
         execFileSync("git", ["worktree", "add", "--quiet", "--detach", directory, base]);
         try {
+            if (!readFileSync("package-lock.json").equals(readFileSync(join(directory, "package-lock.json")))) {
+                execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"], {
+                    cwd: directory,
+                    shell: process.platform === "win32",
+                    env: {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: process.env.HOME,
+                        USERPROFILE: process.env.USERPROFILE, LOCALAPPDATA: process.env.LOCALAPPDATA}
+                });
+            }
             return [readSpec(directory, file), current];
         } finally {
             execFileSync("git", ["worktree", "remove", "--force", directory]);

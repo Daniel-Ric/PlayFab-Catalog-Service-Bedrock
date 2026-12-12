@@ -14,10 +14,10 @@
 
 const fs = require("fs");
 const path = require("path");
-const YAML = require("yamljs");
+const YAML = require("js-yaml");
 
 function loadYaml(filePath) {
-    return YAML.load(filePath);
+    return YAML.load(fs.readFileSync(filePath, "utf8"), {schema: YAML.JSON_SCHEMA});
 }
 
 function loadDirYaml(acc, dir, mapper) {

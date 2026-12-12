@@ -14,7 +14,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const YAML = require("yamljs");
+const YAML = require("js-yaml");
 
 function listYamlFiles(dir) {
     if (!fs.existsSync(dir)) return [];
@@ -47,7 +47,7 @@ function buildSchemaNameMap(schemasDir) {
     const map = new Map();
     for (const f of files) {
         try {
-            const doc = YAML.load(f);
+            const doc = YAML.load(fs.readFileSync(f, "utf8"), {schema: YAML.JSON_SCHEMA});
             if (doc && typeof doc === "object") {
                 for (const k of Object.keys(doc)) {
                     if (k && typeof k === "string") map.set(k.toLowerCase(), k);
@@ -129,10 +129,10 @@ function fixNode(node, map) {
 
 function processFile(file, map) {
     let obj;
-    try { obj = YAML.load(file); } catch { return false; }
+    try { obj = YAML.load(fs.readFileSync(file, "utf8"), {schema: YAML.JSON_SCHEMA}); } catch { return false; }
     const changed = fixNode(obj, map);
     if (changed) {
-        const out = YAML.stringify(obj, 4);
+        const out = YAML.dump(obj, {schema: YAML.JSON_SCHEMA, lineWidth: -1});
         fs.writeFileSync(file, out, "utf8");
     }
     return changed;

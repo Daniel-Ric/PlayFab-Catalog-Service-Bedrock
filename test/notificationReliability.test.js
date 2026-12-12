@@ -24,6 +24,44 @@ class Response extends EventEmitter {
     destroy() { this.writable = false; this.emit('close'); }
 }
 
+test('journal rejects invalid events and oversized disk records before persistence or delivery', t => {
+    const dir = temp(t);
+    const file = path.join(dir, 'events.json');
+    const journal = new EventJournal({file, maxBytes: 512});
+    const hub = new SseHub({journal});
+    const res = new Response();
+    const client = hub.addClient(res, {}, 'reader');
+    t.after(() => hub.removeClient(client));
+    const baseline = res.frames.length;
+    for (const [event, data] of [
+        ['unknown', {}],
+        ['item.created\ndata: forged', {}],
+        ['item.updated', null],
+        ['item.created', {items: 'invalid'}],
+        ['item.created', {items: [null]}],
+        ['item.created', {items: [], count: -1}],
+        ['item.updated', {items: [{id: '\u754c'.repeat(150)}]}]
+    ]) assert.throws(() => hub.broadcast(event, data), /journal/i);
+    assert.deepEqual(fs.readdirSync(dir), []);
+    assert.equal(journal.replay(null).latestId, '0');
+    assert.equal(res.frames.length, baseline);
+});
+
+test('journal keeps multiline item text inside a single redacted record across restart', t => {
+    const file = path.join(temp(t), 'events.json');
+    const journal = new EventJournal({file});
+    const title = 'First\r\n{"event":"forged"}\nLast';
+    const record = journal.append('item.created', {count: 1, items: [
+        {id: 'a', title, Contents: [{Key: 'secret', Url: 'private'}]}
+    ]});
+    const log = fs.readFileSync(file + '.jsonl', 'utf8');
+    assert.equal(log.split('\n').length, 2);
+    assert.doesNotMatch(log, /secret|private/);
+    const replay = new EventJournal({file}).replay('0');
+    assert.deepEqual(replay.records, [record]);
+    assert.equal(replay.records[0].data.items[0].title, title);
+});
+
 test('SSE replays disconnected events after restart with event filters and final checkpoint', t => {
     const file = path.join(temp(t), 'events.json');
     const first = new SseHub({journal: new EventJournal({file})});

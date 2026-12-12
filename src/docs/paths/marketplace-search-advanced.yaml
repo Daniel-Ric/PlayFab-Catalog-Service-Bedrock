@@ -14,7 +14,7 @@
 /marketplace/search/advanced/{alias}:
   post:
     summary: Advanced search
-    description: Default mode keeps page/facet behavior. Use `mode: cursor` for native SearchItems pagination with count, continuationToken, language, select, and store context.
+    description: "Default mode keeps page/facet behavior. Use `mode: cursor` for native SearchItems pagination with count, continuationToken, language, select, and store context."
     operationId: searchAdvanced
     tags:
       - Marketplace

@@ -6,6 +6,23 @@ const {sanitizeCatalogItem} = require('../utils/catalogSanitizer');
 const {writeJsonAtomic, readJson} = require('../utils/storage');
 const logger = require('../config/logger');
 const {mergeJournalRecords} = require('../utils/journalRecords');
+const {EVENT_NAMES} = require('../config/eventNames');
+
+function isObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateEvent(event, data) {
+    if (!EVENT_NAMES.includes(event) || event.endsWith('.snapshot') || !isObject(data)) {
+        throw new TypeError('Invalid SSE journal event.');
+    }
+    if (data.items !== undefined && (!Array.isArray(data.items) || !data.items.every(isObject))) {
+        throw new TypeError('Invalid SSE journal items.');
+    }
+    if (data.count !== undefined && (!Number.isSafeInteger(data.count) || data.count < 0)) {
+        throw new TypeError('Invalid SSE journal count.');
+    }
+}
 
 class EventJournal {
     constructor({file = path.join(__dirname, '../data/events.json'), maxAgeMs = 7 * 86400000,
@@ -37,10 +54,15 @@ class EventJournal {
     }
 
     append(event, data) {
-        this.load();
+        validateEvent(event, data);
         const record = {id: `${this.now()}-${randomUUID()}`, time: this.now(), event,
             data: sanitizeCatalogItem(data, {exposeSensitive: false})};
         const serialized = JSON.stringify(record);
+        const size = Buffer.byteLength(serialized);
+        if (this.file && (size + 2 > this.maxBytes || !/^\{[^\r\n]*\}$/.test(serialized))) {
+            throw new RangeError('Invalid or oversized SSE journal record.');
+        }
+        this.load();
         if (this.file) {
             if (!fs.existsSync(this.file)) writeJsonAtomic(this.file, []);
             if (!fs.statSync(this.file).isFile()) throw new Error('Invalid SSE event journal file.');
@@ -48,7 +70,7 @@ class EventJournal {
             const offset = fs.fstatSync(handle).size;
             try {
                 fs.writeFileSync(handle, `${serialized}\n`, 'utf8');
-                this.logBytes = offset + Buffer.byteLength(serialized) + 1;
+                this.logBytes = offset + size + 1;
             } catch (error) {
                 fs.ftruncateSync(handle, offset);
                 throw error;
@@ -64,7 +86,6 @@ class EventJournal {
                 fs.appendFileSync(`${this.file}.audit-${day}.jsonl`, JSON.stringify(metadata) + '\n');
             } catch (error) { logger.warn(`[EventJournal] audit metadata failed: ${error.message}`); }
         }
-        const size = Buffer.byteLength(serialized);
         this.bytes += size + (this.records.length ? 1 : 0);
         this.records.push(record);
         this.sizes.push(size);

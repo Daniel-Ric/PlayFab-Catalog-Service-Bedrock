@@ -43,6 +43,7 @@ jobs:
       - run: npm audit --omit=dev --audit-level=critical
 
   prepare:
+    name: Compare API and prepare release notes
     needs: validate
     if: >-
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/preview') &&
@@ -73,7 +74,7 @@ jobs:
           retention-days: 7
 
   release:
-    name: Publish ${{ github.ref_name == 'preview' && 'Preview' || 'Stable' }}
+    name: Publish release
     needs: prepare
     if: (github.event_name == 'push' || inputs.publish) && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest

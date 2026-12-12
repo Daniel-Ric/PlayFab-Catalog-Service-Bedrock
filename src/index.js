@@ -281,7 +281,10 @@ async function getStartupVersionStatus() {
     if (!readBoolEnv("UPDATE_CHECK_STARTUP_LOG", true)) return null;
 
     try {
-        return await versionUpdateService.getVersionStatus({source: "auto"});
+        const local = versionUpdateService.getLocalVersionInfo();
+        const includePrerelease = local.version.includes("-preview.") ||
+            (local.versionSource === "package" && local.git.branch === "preview");
+        return await versionUpdateService.getVersionStatus({source: "auto", includePrerelease});
     } catch (err) {
         const message = err && err.message ? err.message : "unknown error";
         logger.warn(`Version check failed at startup: ${message}`);

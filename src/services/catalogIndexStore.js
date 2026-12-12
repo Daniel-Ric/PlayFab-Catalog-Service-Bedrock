@@ -52,9 +52,17 @@ class CatalogIndexStore {
         try { snapshotId = JSON.parse(Buffer.from(String(input.cursor || ''), 'base64url').toString()).snapshot; } catch {}
         if (snapshotId && snapshotId !== this.index.snapshot?.id && /^[0-9a-f-]{36}$/.test(snapshotId)) {
             const file = path.join(this.directory, 'snapshots', `${snapshotId}.json`);
-            if (fs.existsSync(file) && this.now() - fs.statSync(file).mtimeMs < 120000) {
+            const modified = fs.statSync(file, {throwIfNoEntry: false})?.mtimeMs;
+            const expiresAt = modified + 120000;
+            if (this.now() < expiresAt) {
                 if (this.retainedIndex?.snapshot.id !== snapshotId) {
                     this.retainedIndex = new CatalogOfferIndex(readJson(file, null), {now: this.now});
+                    clearTimeout(this.retainedIndexTimer);
+                    this.retainedIndexTimer = setTimeout(() => {
+                        this.retainedIndex = null;
+                        this.retainedIndexTimer = null;
+                    }, Math.max(1, expiresAt - this.now()));
+                    this.retainedIndexTimer.unref();
                 }
                 return this.retainedIndex.query(input);
             }

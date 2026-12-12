@@ -148,7 +148,7 @@
                   "key": "includePrerelease",
                   "value": "true",
                   "disabled": true,
-                  "description": "Include GitHub prereleases when checking releases."
+                  "description": "Include prereleases when comparing release or tag versions. Defaults to stable versions."
                 },
                 {
                   "key": "source",
@@ -4264,6 +4264,72 @@
           "name": "Featured",
           "item": [
             {
+              "name": "GET /marketplace/dev-comparison",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/marketplace/dev-comparison",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "marketplace",
+                    "dev-comparison"
+                  ],
+                  "query": [
+                    {
+                      "key": "environment",
+                      "value": "stage",
+                      "disabled": true
+                    },
+                    {
+                      "key": "kind",
+                      "value": "stage-only",
+                      "disabled": true
+                    },
+                    {
+                      "key": "creator",
+                      "value": "Example",
+                      "disabled": true
+                    },
+                    {
+                      "key": "contentType",
+                      "value": "World",
+                      "disabled": true
+                    },
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "pageSize",
+                      "value": "25",
+                      "disabled": true
+                    },
+                    {
+                      "key": "skip",
+                      "value": "0",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "25",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Compare DEV and STAGE offers with PROD. The initial scan may return HTTP 503."
+              },
+              "response": []
+            },
+            {
               "name": "GET /marketplace/featured-content",
               "event": [
                 {
@@ -4651,7 +4717,7 @@
                     }
                   ]
                 },
-                "description": "Return all active sales. Optional query: creator."
+                "description": "Return all active sales. Optional query: creator. Check item availability and the top-level unavailableItemIds array for unresolved references."
               },
               "response": []
             },
@@ -4735,7 +4801,7 @@
                     }
                   ]
                 },
-                "description": "Return active sales for the given title alias. Optional query: creator."
+                "description": "Return active sales for the given title alias. Optional query: creator. Check item availability and the top-level unavailableItemIds array for unresolved references."
               },
               "response": []
             }

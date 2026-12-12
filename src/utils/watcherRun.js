@@ -13,7 +13,7 @@
 // -----------------------------------------------------------------------------
 
 function createNonOverlappingRunner({
-    run, onError, onSkip, status = {}, skipLogIntervalMs = 60000, now = () => Date.now(), returnResult = false
+    run, onError, onSkip, status = {}, skipLogIntervalMs = 60000, now = () => Date.now()
 }) {
     let inFlight = false;
     let lastSkipLogTs = 0;
@@ -32,10 +32,10 @@ function createNonOverlappingRunner({
         status.inFlight = true;
         status.lastStartedAt = now();
         try {
-            const result = await run();
+            await run();
             status.lastSuccessAt = now();
             status.lastError = null;
-            return returnResult ? result : true;
+            return true;
         } catch (err) {
             status.lastError = err.message;
             status.lastErrorAt = now();

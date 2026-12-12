@@ -492,6 +492,7 @@ async function fetchGitHubJson({url, fetchImpl, etag, timeoutMs}) {
         return {
             notModified: false,
             body,
+            hasNext: /rel="next"/.test(getHeader(response.headers, "link") || ""),
             etag: responseEtag,
             rateLimit
         };
@@ -586,7 +587,7 @@ function mapTag(tag, repository, rateLimit, etag) {
             version,
             tagName,
             name: tagName || null,
-            prerelease: false,
+            prerelease: !!parseVersion(version)?.prerelease.length,
             draft: false,
             publishedAt: null,
             createdAt: null,
@@ -604,22 +605,43 @@ function mapTag(tag, repository, rateLimit, etag) {
     };
 }
 
-function selectRelease(releases, includePrerelease) {
-    if (!Array.isArray(releases)) return null;
-    return releases.find(release => {
-        if (!release || release.draft) return false;
-        return includePrerelease ? true : !release.prerelease;
-    }) || null;
+function newest(entries, key) {
+    return entries.reduce((best, entry) =>
+        !best || compareVersions(entry[key], best[key]) > 0 ? entry : best, null);
+}
+
+async function listVersions({repository, fetchImpl, timeoutMs, etag}, resource) {
+    const entries = [];
+    for (let page = 1; ; page++) {
+        const url = `${repository.apiUrl}/${resource}?per_page=100&page=${page}`;
+        const result = await fetchGitHubJson({url, fetchImpl, timeoutMs, etag: page === 1 ? etag : null});
+        if (result.notModified) return result;
+        if (!Array.isArray(result.body)) throw new Error("Invalid GitHub version list");
+        entries.push(...result.body);
+        if (!result.hasNext) return {...result, body: entries, etag: page === 1 ? result.etag : null};
+    }
+}
+
+function publishedChannels(releases) {
+    const valid = releases.filter(release => release && !release.draft
+        && /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-preview\.[1-9]\d*)?$/.test(release.tag_name)
+        && release.prerelease === release.tag_name.includes("-preview."));
+    return {
+        stable: newest(valid.filter(r => !r.prerelease), "tag_name"),
+        preview: newest(valid.filter(r => r.prerelease), "tag_name")
+    };
 }
 
 async function fetchLatestRelease({repository, includePrerelease, fetchImpl, etag, timeoutMs}) {
-    const url = includePrerelease
-        ? `${repository.apiUrl}/releases?per_page=20`
-        : `${repository.apiUrl}/releases/latest`;
-    const result = await fetchGitHubJson({url, fetchImpl, etag, timeoutMs});
+    const url = `${repository.apiUrl}/releases/latest`;
+    const result = includePrerelease
+        ? await listVersions({repository, fetchImpl, etag, timeoutMs}, "releases")
+        : await fetchGitHubJson({url, fetchImpl, etag, timeoutMs});
     if (result.notModified) return result;
 
-    const release = includePrerelease ? selectRelease(result.body, includePrerelease) : result.body;
+    const release = includePrerelease
+        ? newest(result.body.filter(r => r && !r.draft && parseVersion(r.tag_name)), "tag_name")
+        : result.body;
     if (!release || !release.tag_name) {
         throw new GitHubApiError("No GitHub release was found", {
             status: 404,
@@ -641,12 +663,15 @@ async function fetchLatestRelease({repository, includePrerelease, fetchImpl, eta
     };
 }
 
-async function fetchLatestTag({repository, fetchImpl, etag, timeoutMs}) {
-    const url = `${repository.apiUrl}/tags?per_page=1`;
-    const result = await fetchGitHubJson({url, fetchImpl, etag, timeoutMs});
+async function fetchLatestTag({repository, fetchImpl, etag, timeoutMs, includePrerelease}) {
+    const url = `${repository.apiUrl}/tags`;
+    const result = await listVersions({repository, fetchImpl, etag, timeoutMs}, "tags");
     if (result.notModified) return result;
 
-    const tag = Array.isArray(result.body) ? result.body[0] : null;
+    const tag = newest(result.body.filter(entry => {
+        const parsed = parseVersion(entry?.name);
+        return parsed && (includePrerelease || !parsed.prerelease.length);
+    }), "name");
     if (!tag || !tag.name) {
         throw new GitHubApiError("No GitHub tag was found", {
             status: 404,
@@ -663,14 +688,14 @@ async function fetchLatestTag({repository, fetchImpl, etag, timeoutMs}) {
 
 async function fetchRemoteVersion({repository, source, includePrerelease, fetchImpl, etag, timeoutMs}) {
     if (source === "tag") {
-        return fetchLatestTag({repository, fetchImpl, etag, timeoutMs});
+        return fetchLatestTag({repository, fetchImpl, etag, timeoutMs, includePrerelease});
     }
 
     try {
         return await fetchLatestRelease({repository, includePrerelease, fetchImpl, etag, timeoutMs});
     } catch (err) {
         if (source !== "auto" || err.status !== 404) throw err;
-        return fetchLatestTag({repository, fetchImpl, etag: null, timeoutMs});
+        return fetchLatestTag({repository, fetchImpl, etag: null, timeoutMs, includePrerelease});
     }
 }
 
@@ -771,7 +796,7 @@ function createVersionUpdateService(options = {}) {
                 source,
                 includePrerelease,
                 fetchImpl,
-                etag: cached ? cached.etag : null,
+                etag: source === "auto" && cached?.remote.source === "tag" ? null : cached?.etag,
                 timeoutMs
             });
 
@@ -792,7 +817,7 @@ function createVersionUpdateService(options = {}) {
             const expiresAt = now + ttlMs;
             cache.set(key, {
                 remote,
-                etag: result.etag || (cached && cached.etag) || null,
+                etag: result.notModified ? cached.etag : result.etag,
                 checkedAt: now,
                 expiresAt
             });
@@ -865,7 +890,22 @@ function createVersionUpdateService(options = {}) {
         };
     }
 
+    async function getPublishedChannels() {
+        const {repository} = getLocalVersionInfo();
+        const timeoutMs = readIntEnv(env, "UPDATE_CHECK_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
+        const result = await listVersions({repository, fetchImpl, timeoutMs}, "releases");
+        return publishedChannels(result.body);
+    }
+
+    async function getReleaseCommit(tagName) {
+        const {repository} = getLocalVersionInfo();
+        const timeoutMs = readIntEnv(env, "UPDATE_CHECK_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
+        return resolveGitHubTagCommit({repository, tagName, fetchImpl, timeoutMs});
+    }
+
     return {
+        getReleaseCommit,
+        getPublishedChannels,
         getVersionStatus,
         clearCache: () => cache.clear(),
         getLocalVersionInfo

@@ -1,5 +1,5 @@
 import {readFileSync} from "node:fs";
-import {api, baselines, branch, checkContext, compare, config, git, preview, published, sha} from "./policy.mjs";
+import {api, baselines, branch, checkContext, compare, preview, published, sha} from "./policy.mjs";
 
 async function syncChangelog(tag, release) {
     const heading = `## ${tag.slice(1)} (`;
@@ -47,7 +47,7 @@ async function publish(plan) {
     const existing = drafts.find(release => release.tag_name === tag);
     if (existing && (!existing.draft || existing.target_commitish !== sha)) throw new Error(`Release ${tag} already exists`);
     const draft = await api(existing ? `releases/${existing.id}` : "releases", existing ? "PATCH" : "POST", {
-        name: `${config.name} ${tag.slice(1)}`,
+        name: tag,
         tag_name: tag,
         target_commitish: sha,
         draft: true,

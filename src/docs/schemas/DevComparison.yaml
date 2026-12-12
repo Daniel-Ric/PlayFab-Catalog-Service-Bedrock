@@ -1,0 +1,61 @@
+DevComparisonItem:
+  type: object
+  required: [offerId, kind, prodNames, devNames, prod, dev]
+  properties:
+    offerId: {type: string}
+    environment: {type: string, enum: [dev, stage]}
+    kind: {type: string, enum: [dev-only, stage-only, name-different]}
+    creatorName: {type: string, nullable: true}
+    firstObservedAt: {type: string, format: date-time}
+    lastChangedAt: {type: string, format: date-time, nullable: true}
+    prodNames: {type: array, items: {type: string}}
+    stageNames: {type: array, items: {type: string}}
+    devNames: {type: array, items: {type: string}}
+    prod: {type: array, items: {$ref: '#/components/schemas/DevComparisonVariant'}}
+    stage: {type: array, items: {$ref: '#/components/schemas/DevComparisonVariant'}}
+    dev: {type: array, items: {$ref: '#/components/schemas/DevComparisonVariant'}}
+DevComparisonVariant:
+  type: object
+  properties:
+    id: {type: string}
+    offerId: {type: string, nullable: true}
+    title: {type: string}
+    contentType: {type: string}
+    creatorName: {type: string, nullable: true}
+    description: {type: string}
+    thumbnail: {type: string, nullable: true}
+    price: {type: number, nullable: true}
+    sourceNamespace: {type: string, nullable: true}
+    creationDate: {type: string, format: date-time, nullable: true}
+    lastModifiedDate: {type: string, format: date-time, nullable: true}
+    startDate: {type: string, format: date-time, nullable: true}
+DevComparisonResponse:
+  type: object
+  required: [comparedAt, complete, stale, total, items, summary]
+  properties:
+    comparedAt: {type: string, format: date-time}
+    complete: {type: boolean}
+    stale: {type: boolean}
+    refreshing: {type: boolean}
+    prodTitleId: {type: string}
+    stageTitleId: {type: string, nullable: true}
+    devTitleId: {type: string}
+    total: {type: integer}
+    lastFindingAt: {type: string, format: date-time, nullable: true}
+    recentFindings:
+      type: array
+      items:
+        type: object
+        properties:
+          comparedAt: {type: string, format: date-time}
+          count: {type: integer}
+          stageOnly: {type: integer}
+          devOnly: {type: integer}
+          nameDifferent: {type: integer}
+    summary:
+      type: object
+      additionalProperties: {type: integer}
+    items:
+      type: array
+      items: {$ref: '#/components/schemas/DevComparisonItem'}
+    meta: {type: object, additionalProperties: true}

@@ -16,7 +16,7 @@
     tags:
       - Health
     summary: Service version and GitHub update status
-    description: Compares the local package version with the latest GitHub release or tag for the configured repository.
+    description: Compares the local Git tag or package version with the latest GitHub release or tag for the configured repository.
     security:
       - BearerAuth: [ ]
     parameters:
@@ -30,7 +30,7 @@
       - in: query
         name: includePrerelease
         required: false
-        description: Include prerelease GitHub releases when source is auto or release.
+        description: Include prereleases when comparing release or tag versions. Defaults to stable versions.
         schema:
           type: boolean
           default: false

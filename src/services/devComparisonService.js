@@ -4,7 +4,6 @@ const {setTimeout: sleep} = require("node:timers/promises");
 const {sendPlayFabRequest} = require("../utils/playfab");
 const {resolveTitle} = require("../utils/titles");
 const {readJson, writeJsonAtomicAsync} = require("../utils/storage");
-const {createNonOverlappingRunner} = require("../utils/watcherRun");
 const logger = require("../config/logger");
 
 function text(value) {
@@ -129,13 +128,6 @@ class DevComparisonService {
         this.progress = null;
         this.eventBus = null;
         this.stopped = false;
-        this.refreshPromise = null;
-        this.runOnce = createNonOverlappingRunner({
-            status: this,
-            now: () => this.now(),
-            returnResult: true,
-            run: () => this.run()
-        });
     }
 
     load() {
@@ -197,58 +189,67 @@ class DevComparisonService {
     }
 
     async refresh() {
-        if (this.refreshPromise) return this.refreshPromise;
+        if (this.inFlight) return this.inFlight;
         this.load();
-        this.refreshPromise = this.runOnce().then(snapshot => {
-            this.lastRunTs = this.lastSuccessAt;
-            return snapshot;
-        }).finally(() => {
-            this.refreshPromise = null;
+        this.inFlight = this.run().finally(() => {
+            this.inFlight = false;
         });
-        return this.refreshPromise;
+        return this.inFlight;
     }
 
     async run() {
+        this.lastStartedAt = this.now();
         this.progress = {startedAt: this.lastStartedAt};
-        await this.flushEvents();
-        const prodTitleId = this.resolve("prod");
-        const devTitleId = this.resolve("dev");
-        const stageTitleId = this.resolve("stage");
-        const scans = await Promise.allSettled([
-            this.scan(prodTitleId, "prod"),
-            this.scan(devTitleId, "dev"),
-            this.scan(stageTitleId, "stage")
-        ]);
-        const failure = scans.find(result => result.status === "rejected");
-        if (failure) throw failure.reason;
-        const [prod, dev, stage] = scans.map(result => result.value);
-        if (this.stopped) throw new Error("Development comparison stopped");
-        const result = compareCatalogs(prod, dev, stage);
-        const comparedAt = new Date(this.now()).toISOString();
-        const pendingEvents = comparisonChanges(this.snapshot, result, comparedAt)
-            .filter(item => item.environment !== "stage" || !!this.snapshot?.stageTitleId);
-        const previous = new Map((this.snapshot?.items || []).map(item => [comparisonKey(item), item]));
-        const changed = new Set(pendingEvents.map(comparisonKey));
-        result.items = result.items.map(item => ({...item,
-            firstObservedAt: previous.get(comparisonKey(item))?.firstObservedAt || comparedAt,
-            lastChangedAt: changed.has(comparisonKey(item)) ? comparedAt : previous.get(comparisonKey(item))?.lastChangedAt || null}));
-        const recentFindings = [...(this.snapshot?.recentFindings || [])];
-        if (pendingEvents.length) {
-            recentFindings.push({
-                comparedAt,
-                count: pendingEvents.length,
-                stageOnly: pendingEvents.filter(item => item.kind === "stage-only").length,
-                devOnly: pendingEvents.filter(item => item.kind === "dev-only").length,
-                nameDifferent: pendingEvents.filter(item => item.kind === "name-different").length
-            });
+        try {
+            await this.flushEvents();
+            const prodTitleId = this.resolve("prod");
+            const devTitleId = this.resolve("dev");
+            const stageTitleId = this.resolve("stage");
+            const scans = await Promise.allSettled([
+                this.scan(prodTitleId, "prod"),
+                this.scan(devTitleId, "dev"),
+                this.scan(stageTitleId, "stage")
+            ]);
+            const failure = scans.find(result => result.status === "rejected");
+            if (failure) throw failure.reason;
+            const [prod, dev, stage] = scans.map(result => result.value);
+            if (this.stopped) throw new Error("Development comparison stopped");
+            const result = compareCatalogs(prod, dev, stage);
+            const comparedAt = new Date(this.now()).toISOString();
+            const pendingEvents = comparisonChanges(this.snapshot, result, comparedAt)
+                .filter(item => item.environment !== "stage" || !!this.snapshot?.stageTitleId);
+            const previous = new Map((this.snapshot?.items || []).map(item => [comparisonKey(item), item]));
+            const changed = new Set(pendingEvents.map(comparisonKey));
+            result.items = result.items.map(item => ({...item,
+                firstObservedAt: previous.get(comparisonKey(item))?.firstObservedAt || comparedAt,
+                lastChangedAt: changed.has(comparisonKey(item)) ? comparedAt : previous.get(comparisonKey(item))?.lastChangedAt || null}));
+            const recentFindings = [...(this.snapshot?.recentFindings || [])];
+            if (pendingEvents.length) {
+                recentFindings.push({
+                    comparedAt,
+                    count: pendingEvents.length,
+                    stageOnly: pendingEvents.filter(item => item.kind === "stage-only").length,
+                    devOnly: pendingEvents.filter(item => item.kind === "dev-only").length,
+                    nameDifferent: pendingEvents.filter(item => item.kind === "name-different").length
+                });
+            }
+            const next = {version: 1, complete: true, comparedAt, prodTitleId, devTitleId, stageTitleId,
+                ...result, pendingEvents, recentFindings: recentFindings.slice(-100),
+                lastFindingAt: pendingEvents.length ? comparedAt : this.snapshot?.lastFindingAt || null};
+            await this.write(this.file, next);
+            this.snapshot = next;
+            await this.flushEvents();
+            this.lastSuccessAt = this.now();
+            this.lastRunTs = this.lastSuccessAt;
+            this.lastError = null;
+            return next;
+        } catch (error) {
+            this.lastError = error.message;
+            this.lastErrorAt = this.now();
+            throw error;
+        } finally {
+            this.lastDurationMs = this.now() - this.lastStartedAt;
         }
-        const next = {version: 1, complete: true, comparedAt, prodTitleId, devTitleId, stageTitleId,
-            ...result, pendingEvents, recentFindings: recentFindings.slice(-100),
-            lastFindingAt: pendingEvents.length ? comparedAt : this.snapshot?.lastFindingAt || null};
-        await this.write(this.file, next);
-        this.snapshot = next;
-        await this.flushEvents();
-        return next;
     }
 
     getComparison(query = {}) {

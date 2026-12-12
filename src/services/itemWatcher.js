@@ -23,7 +23,7 @@ const {stableHash} = require("../utils/hash");
 const {createNonOverlappingRunner} = require("../utils/watcherRun");
 const {projectCatalogItems, projectCatalogItem} = require("../utils/projectors");
 const {sanitizeCatalogItem, sensitiveEventFieldsEnabled} = require("../utils/catalogSanitizer");
-const {readJson, writeJsonAtomicAsync} = require("../utils/storage");
+const {readJson, writeJsonArrayAtomicAsync} = require("../utils/storage");
 const {WatcherCursor} = require('../utils/watcherCursor');
 const SEARCH_ITEMS_MAX_COUNT = 50;
 const DEFAULT_STATE_FILE = path.join(__dirname, "../data/itemWatcherState.json");
@@ -358,13 +358,20 @@ function sanitizeWatcherItem(item) {
     return sanitizeCatalogItem(item, {exposeSensitive: sensitiveEventFieldsEnabled()});
 }
 
+function* serializedStateRecords(state) {
+    for (const [id, entry] of state) {
+        if (!id || !entry?.hash) continue;
+        yield {
+            id,
+            hash: entry.hash,
+            raw: sanitizeWatcherItem(entry.raw || null),
+            createdNotified: entry.createdNotified !== false
+        };
+    }
+}
+
 function serializeState(state) {
-    return Array.from(state.entries()).map(([id, entry]) => ({
-        id,
-        hash: entry?.hash || null,
-        raw: sanitizeWatcherItem(entry?.raw || null),
-        createdNotified: entry?.createdNotified === false ? false : true
-    })).filter(entry => entry.id && entry.hash);
+    return Array.from(serializedStateRecords(state));
 }
 
 function deserializeState(entries) {
@@ -403,7 +410,7 @@ function loadPersistedState() {
 
 async function savePersistedState(state) {
     try {
-        await writeJsonAtomicAsync(stateFilePath(), serializeState(state));
+        await writeJsonArrayAtomicAsync(stateFilePath(), serializedStateRecords(state));
     } catch (err) {
         logger.warn(`[ItemWatcher] failed to save state file: ${err.message}`);
         throw err;
@@ -727,6 +734,7 @@ module.exports = {
         buildChangedItemRequests,
         classifyBootstrapItemChange,
         serializeState,
+        serializedStateRecords,
         deserializeState,
         fetchBootstrapItems,
         requestChangedItems,

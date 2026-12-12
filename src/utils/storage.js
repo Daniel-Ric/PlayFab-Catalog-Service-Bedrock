@@ -64,6 +64,25 @@ function* jsonChunks(value) {
 }
 
 async function writeJsonAtomicAsync(p, obj) {
+    return writeChunksAtomicAsync(p, jsonChunks(obj));
+}
+
+function* jsonArrayChunks(records) {
+    yield "[";
+    let first = true;
+    for (const record of records) {
+        if (!first) yield ",";
+        first = false;
+        yield JSON.stringify(record) ?? "null";
+    }
+    yield "]";
+}
+
+async function writeJsonArrayAtomicAsync(p, records) {
+    return writeChunksAtomicAsync(p, jsonArrayChunks(records));
+}
+
+async function writeChunksAtomicAsync(p, chunks) {
     ensureDir(p);
     const tmp = `${p}.${process.pid}.${randomUUID()}.tmp`;
     let handle;
@@ -71,7 +90,7 @@ async function writeJsonAtomicAsync(p, obj) {
         handle = await fs.promises.open(tmp, "wx");
         let batch = [];
         let bytes = 0;
-        for (const chunk of jsonChunks(obj)) {
+        for (const chunk of chunks) {
             batch.push(chunk);
             bytes += chunk.length;
             if (bytes >= 64 * 1024) {
@@ -90,4 +109,4 @@ async function writeJsonAtomicAsync(p, obj) {
     }
 }
 
-module.exports = {readJson, writeJsonAtomic, writeJsonAtomicAsync};
+module.exports = {readJson, writeJsonAtomic, writeJsonAtomicAsync, writeJsonArrayAtomicAsync};

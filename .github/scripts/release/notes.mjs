@@ -30,18 +30,18 @@ export function classify({subject, body, files}, prefix) {
     const match = /^([a-z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/i.exec(line);
     const [, type, scope, bang, title = line] = match || [];
     const footer = body?.match(/^BREAKING[ -]CHANGE:\s*(.+)$/m);
-    const breaking = Boolean(footer || bang);
+    const breaking = Boolean(footer || bang || /^BREAKING[ -]CHANGE:/i.test(line));
     const internal = files.length > 0 && files.every(file =>
         /^(?:\.github\/|tests?\/|docs\/)|\.(?:md|test\.[cm]?[jt]s|postman_collection\.json)$/i.test(file));
     const documentation = internal && files.every(file => /^(docs\/)|\.(md|postman_collection\.json)$/i.test(file));
-    let group = types[type] || category(title);
+    let group = types[type?.toLowerCase()] || category(title);
     if (internal) group = documentation ? "Documentation" : "Build and maintenance";
     if (breaking) group = "Breaking changes";
     if (!breaking && scope === "deps" && /^bump /i.test(title)) return {group, text: "Update production dependencies", bump: "patch", dependency: true};
     let text = title.charAt(0).toUpperCase() + title.slice(1);
     if (scope) text += ` (${scope})`;
     if (footer) text += ` — ${footer[1]}`;
-    const deferred = internal || ["docs", "test", "ci" ].includes(type);
+    const deferred = internal || ["docs", "test", "ci"].includes(type);
     const bump = breaking ? "major" : deferred ? null : group === "New features" ? "minor" : "patch";
     return {text: clean(text), group, bump};
 }

@@ -27,7 +27,7 @@ if (process.argv[2] === "prepare") {
     checkContext();
     const release = plan(baselines(await published()));
     writeFileSync("release-plan.json", JSON.stringify(release));
-    const summary = release ? `# ${config.name} ${release.tag}\n\n${release.body}` : "No publishable changes. Carrying notes forward.";
+    const summary = release ? `# ${release.tag} · ${config.name}\n\n${release.body}` : "No publishable changes. Carrying notes forward.";
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
     console.log(release ? `Prepared ${release.tag}` : summary);
 }

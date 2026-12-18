@@ -1,5 +1,19 @@
 # Changelog
 
+## 18.0.3 (2026-12-18)
+
+### Dependencies
+
+| Package | Previous | Updated |
+| --- | --- | --- |
+| `express-rate-limit` | `8.7.5` | `8.7.6` |
+| `helmet` | `8.3.0` | `9.0.0` |
+| `inquirer` | `14.3.2` | `15.0.0` |
+| `js-yaml` | `4.3.2` | `5.6.0` |
+| `lru-cache` | `11.5.4` | `11.6.0` |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v18.0.2...v18.0.3) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v18.0.3/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v18.0.3/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 18.0.2 (2026-12-12)
 
 ### Security

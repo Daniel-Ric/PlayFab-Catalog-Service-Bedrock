@@ -1,6 +1,9 @@
 "use strict";
 
+const {classifyPackType, packIdentities, packKind} = require('./packType');
 const crypto = require("node:crypto");
+const {thumbnailImage} = require("../utils/catalogImages");
+const {catalogPrice, projectedPriceOptions} = require("../utils/catalogPrices");
 const nameKey = name => String(name || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const value = (item, upper, lower) => item?.[upper] ?? item?.[lower];
 const titleOf = item => String(item.Title?.NEUTRAL || item.Title?.neutral || item.Title?.['en-US'] || Object.values(item.Title || {})[0] || '');
@@ -16,6 +19,10 @@ function registryMap(registry) {
     return registryMaps.get(registry);
 }
 
+function catalogCategory(kind) {
+    return kind === "world" ? "worldtemplate" : kind;
+}
+
 function projectOffer(raw, registry = []) {
     const dp = value(raw, "DisplayProperties", "displayProperties") || {};
     const type = String(value(raw, "ContentType", "contentType") || "");
@@ -28,27 +35,35 @@ function projectOffer(raw, registry = []) {
     const scope = type.startsWith("shell_") ? "raw" : type === "MarketplaceDurableCatalog_V1.2" ? "marketplace"
         : type === "PersonaDurable" ? "persona" : type.startsWith("3PServerContent") ? "server" : "raw";
     const category = scope === "persona" ? "persona" : scope === "server" ? "server" : scope === "marketplace"
-        ? ["addon", "mashup", "worldtemplate", "resourcepack", "skinpack"].find(tag => tags.includes(tag)) || "other" : "raw";
-    const images = value(raw, "Images", "images") || [];
-    const image = images.find(row => /thumbnail|thumbnail_0/i.test(row.Tag || row.tag || "")) || images[0];
+        ? catalogCategory(classifyPackType(raw)) : "raw";
+    const display = Object.fromEntries(["creatorName", "offerId", "purchasable", "price", "originalPrice",
+        "packIdentity", "packIdentityType", "platforms", "skinCount", "pieceType", "videoUrl", "premium", "thumbnail",
+        "lastUpdated", "minClientVersion", "maxClientVersion", "totalContentFileSize", "rarity"]
+        .filter(key => dp[key] !== undefined).map(key => [key, dp[key]]));
+    if (display.packIdentity == null) {
+        const identities = packIdentities(raw);
+        if (identities.length) display.packIdentity = identities;
+    }
+    if (display.skinCount == null && Number.isSafeInteger(dp.skinPack?.count) && dp.skinPack.count >= 0) {
+        display.skinCount = dp.skinPack.count;
+    }
+    const image = thumbnailImage(raw);
     return {
         Id: String(value(raw, "Id", "id")), Title: value(raw, "Title", "title") || {},
         ContentType: type, Type: value(raw, "Type", "type") || '', Tags: tags, Images: image ? [image] : [], Platforms: value(raw, "Platforms", "platforms") || [],
         CreationDate: value(raw, "CreationDate", "creationDate") || null,
         StartDate: value(raw, "StartDate", "startDate") || null,
         LastModifiedDate: value(raw, "LastModifiedDate", "lastModifiedDate") || null,
-        Rating: value(raw, "Rating", "rating") || {}, PriceOptions: value(raw, "PriceOptions", "priceOptions") || null,
-        DisplayProperties: Object.fromEntries(["creatorName", "offerId", "purchasable", "price", "originalPrice",
-            "packIdentity", "packIdentityType", "platforms", "skinCount", "pieceType", "videoUrl", "premium", "thumbnail",
-            "lastUpdated", "minClientVersion", "maxClientVersion", "totalContentFileSize", "rarity"].filter(key => dp[key] !== undefined).map(key => [key, dp[key]])),
+        Rating: value(raw, "Rating", "rating") || {},
+        PriceOptions: projectedPriceOptions(raw),
+        DisplayProperties: display,
         creatorId, creatorAliases: [...new Set([creatorName, registered?.creatorName, registered?.displayName, ...(registered?.aliases || [])].filter(Boolean))],
         scope, category, availability: "observed", archived: false
     };
 }
 
 function price(item) {
-    const amount = item.PriceOptions?.Prices?.[0]?.Amounts?.[0]?.Amount ?? item.DisplayProperties?.price;
-    return amount == null ? null : Number(amount);
+    return catalogPrice(item)?.amount ?? null;
 }
 
 class CatalogOfferIndex {
@@ -56,7 +71,12 @@ class CatalogOfferIndex {
         this.snapshot = snapshot;
         this.now = now;
         this.staleMs = staleMs;
-        this.items = snapshot?.items || [];
+        this.items = (snapshot?.items || []).map(item => {
+            if (item.scope !== 'marketplace') return item;
+            const kind = classifyPackType(item);
+            const category = catalogCategory(kind === "other" ? packKind(item.category) || kind : kind);
+            return category === item.category ? item : {...item, category};
+        });
         this.cache = new Map();
         this.creators = new Map();
         for (const item of this.items) {
@@ -77,7 +97,7 @@ class CatalogOfferIndex {
         const limit = Number(input.limit ?? 24);
         if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw Object.assign(new Error("limit must be between 1 and 1000"), {status: 400});
         const query = {
-            scope: String(input.scope || "marketplace"), category: String(input.category || ""),
+            scope: String(input.scope || "marketplace"), category: catalogCategory(packKind(input.category)) || String(input.category || ""),
             creator: nameKey(input.creator || ""), creatorId: String(input.creatorId || ""), q: String(input.q || "").trim().toLowerCase(),
             sort: String(input.sort || "latest"), dir: input.dir || (['title', 'price'].includes(input.sort) ? 'asc' : 'desc'), archived: String(input.archived || "false") === "true",
             free: String(input.free || "false") === "true", packType: String(input.packType || ""),
@@ -139,7 +159,7 @@ class CatalogOfferIndex {
                     const date = Date.parse(item[field[0].toUpperCase() + field.slice(1)] || (field === 'startDate' ? item.CreationDate : ''));
                     return (query[`${field}From`] === null || date >= query[`${field}From`]) && (query[`${field}To`] === null || date <= query[`${field}To`]);
                 })
-                && (!query.packType || (item.DisplayProperties?.packIdentity || []).some(pack => pack.type === query.packType))
+                && (!query.packType || packIdentities(item).some(pack => (pack.type || pack.Type) === query.packType))
                 && (!query.q || `${Object.values(item.Title).join(" ")} ${item.creatorAliases.join(" ")} ${item.Tags.join(" ")}`.toLowerCase().includes(query.q)));
             const rank = item => query.sort === "popular" ? Number(item.Rating?.TotalCount || 0)
                 : query.sort === 'rating' ? Number(item.Rating?.Average || 0)

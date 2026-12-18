@@ -870,6 +870,180 @@
       "name": "Marketplace",
       "item": [
         {
+          "name": "Public Catalog Index",
+          "item": [
+            {
+              "name": "GET /marketplace/browse",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "const nextCursor = pm.response.code === 200 ? pm.response.json().pagination.nextCursor : null;",
+                      "pm.collectionVariables.set(\"nextBrowseCursor\", nextCursor || \"\");"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/marketplace/browse?scope=marketplace&limit=24",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "marketplace",
+                    "browse"
+                  ],
+                  "query": [
+                    {
+                      "key": "scope",
+                      "value": "marketplace",
+                      "description": "Choose marketplace, persona, server, offers, raw or all."
+                    },
+                    {
+                      "key": "limit",
+                      "value": "24",
+                      "description": "Page size from 1 to 1000."
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{nextBrowseCursor}}",
+                      "disabled": true,
+                      "description": "Enable after the first page. Keep all other parameters unchanged. Disable to restart after HTTP 409."
+                    },
+                    {
+                      "key": "category",
+                      "value": "worldtemplate",
+                      "disabled": true,
+                      "description": "Filter by pack category."
+                    },
+                    {
+                      "key": "creator",
+                      "value": "{{creator1}}",
+                      "disabled": true,
+                      "description": "Match an indexed creator name or alias."
+                    },
+                    {
+                      "key": "q",
+                      "value": "{{keyword}}",
+                      "disabled": true,
+                      "description": "Search titles, creator names and tags."
+                    },
+                    {
+                      "key": "pieceType",
+                      "value": "persona_capes",
+                      "disabled": true,
+                      "description": "Use with scope=persona to select one piece type."
+                    },
+                    {
+                      "key": "excludePieceTypes",
+                      "value": "persona_emote,persona_capes",
+                      "disabled": true,
+                      "description": "Use with scope=persona to exclude comma-separated piece types."
+                    }
+                  ]
+                },
+                "description": "Browse cards from the local production snapshot. The request saves pagination.nextCursor as {{nextBrowseCursor}}. Check coverage.status before relying on counts."
+              },
+              "response": []
+            },
+            {
+              "name": "GET /marketplace/home",
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/marketplace/home",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "marketplace",
+                    "home"
+                  ]
+                },
+                "description": "Read up to 12 cards per local discovery block for latest, free, add-ons, skin packs, popular and trending offers."
+              },
+              "response": []
+            },
+            {
+              "name": "GET /marketplace/index-stats",
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/marketplace/index-stats",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "marketplace",
+                    "index-stats"
+                  ]
+                },
+                "description": "Inspect counts by scope and category. Archived records appear under scopes.archive and are excluded from category counts."
+              },
+              "response": []
+            },
+            {
+              "name": "GET /marketplace/coverage",
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/marketplace/coverage",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "marketplace",
+                    "coverage"
+                  ]
+                },
+                "description": "Check snapshot freshness and import progress. During the first import, status can be partial and snapshotId can be null."
+              },
+              "response": []
+            }
+          ],
+          "description": "Public, read-only views of the local production catalog index. No token or title alias is required."
+        },
+        {
           "name": "Creator Pages",
           "item": [
             {
@@ -3389,9 +3563,49 @@
                     "details",
                     "{{alias_prod}}",
                     "{{itemId}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "fresh",
+                      "value": "true",
+                      "disabled": true,
+                      "description": "Fetch the current base item with Catalog/GetItem and bypass the details cache. Defaults to false."
+                    },
+                    {
+                      "key": "expand",
+                      "value": "prices,reviews,refs",
+                      "disabled": true,
+                      "description": "Comma-separated expansions for store prices, review summary and reviews, and referenced items. Also accepts references for refs."
+                    }
                   ]
                 },
-                "description": "Get item details by catalog item id."
+                "description": "Get item details by catalog item ID. Enable fresh to refresh the base item. Expanded prices and referenced items may use their own caches."
+              },
+              "response": []
+            },
+            {
+              "name": "GET /marketplace/availability/:alias/:itemId",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/marketplace/availability/{{alias_prod}}/{{itemId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "marketplace",
+                    "availability",
+                    "{{alias_prod}}",
+                    "{{itemId}}"
+                  ]
+                },
+                "description": "Check the catalog availability window, prices, store offers, subscription windows, supported platforms, client versions and launch links. Availability describes the catalog entry and does not indicate player ownership."
               },
               "response": []
             },
@@ -4253,7 +4467,7 @@
                     }
                   ]
                 },
-                "description": "Return statistics for a creator with optional limits and time window."
+                "description": "Get creator statistics. Star counts include only complete, consistent vote breakdowns. The total vote count may be higher. Year and month group votes by the item release date in UTC. The months parameter controls the recent release window."
               },
               "response": []
             }
@@ -4717,7 +4931,7 @@
                     }
                   ]
                 },
-                "description": "Return all active sales. Optional query: creator. Check item availability and the top-level unavailableItemIds array for unresolved references."
+                "description": "Get active sales for the configured TITLE_ID (production by default). Disable creator to include all creators. Check availability and unavailableItemIds for unresolved offers. The API returns 404 when no sales match."
               },
               "response": []
             },
@@ -4832,7 +5046,14 @@
               ],
               "request": {
                 "auth": {
-                  "type": "noauth"
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{token}}",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "method": "GET",
                 "header": [
@@ -4851,7 +5072,7 @@
                     "mc-token"
                   ]
                 },
-                "description": "Return the Minecraft Services authorization token for the configured primary title. This endpoint is intentionally unauthenticated in the API."
+                "description": "Use the API Bearer token from POST /login to request a Minecraft Services authorization token for the configured primary title. Admin access is required when EXPOSE_SENSITIVE_CATALOG_FIELDS=true."
               },
               "response": []
             }
@@ -5066,6 +5287,10 @@
     },
     {
       "key": "nextSearchContinuationToken",
+      "value": ""
+    },
+    {
+      "key": "nextBrowseCursor",
       "value": ""
     },
     {

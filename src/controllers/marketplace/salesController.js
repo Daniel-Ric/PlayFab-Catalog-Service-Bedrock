@@ -18,10 +18,12 @@ const service = require("../../services/marketplaceService");
 const cacheKey = require("../../utils/cacheKey");
 const logger = require("../../config/logger");
 
-exports.getSales = withETag(async (req) => {
-    const key = cacheKey(req);
+exports.getSales = withETag(async (req, res) => {
+    const stores = await service.getActiveStores(req.params.alias);
+    const key = cacheKey(req) + ":" + JSON.stringify(stores.map(({Store}) => Store.Id || Store.id));
+    res.setHeader("Cache-Control", "private, no-cache");
     return dataCache.getOrSetAsync(key, async () => {
-        const data = await service.fetchSales(req.query, req.params.alias);
+        const data = await service.fetchSales(req.query, req.params.alias, stores);
         const buckets = data && data.sales ? Object.keys(data.sales).length : 0;
         logger.debug(`[Sales] controller buckets=${buckets} totalItems=${data.totalItems || 0}`);
         if (!data || !data.sales || buckets === 0) {

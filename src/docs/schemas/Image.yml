@@ -20,9 +20,8 @@ Image:
       type: string
     Type:
       type: string
-      enum:
-        - Thumbnail
-        - Screenshot
+      description: Image role, such as Thumbnail, Screenshot, Hero, KeyArt, Panorama, PackIcon or Banner. Other source roles are preserved. Tag retains the original catalog tag.
+      example: Panorama
     Url:
       type: string
       format: uri

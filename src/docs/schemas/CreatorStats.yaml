@@ -1,0 +1,42 @@
+CreatorStats:
+  type: object
+  additionalProperties: true
+  properties:
+    avgRating:
+      type: integer
+      minimum: 0
+      maximum: 5
+      description: Rounded mean of the reported item averages between 1 and 5. Each item with a positive vote count and a valid average contributes once. Returns 0 when none qualify.
+    ratingStats:
+      type: object
+      properties:
+        totalCount:
+          type: integer
+          minimum: 0
+          description: Sum of valid catalog vote totals, including votes without a reliable star breakdown. This can exceed the sum of ratingsDistribution.
+    ratingsDistribution:
+      $ref: "#/components/schemas/CreatorStarCounts"
+    ratingsDistributionPerYear:
+      type: object
+      description: Current votes grouped by the item's UTC release year (YYYY). Falls back to CreationDate when StartDate is absent.
+      additionalProperties:
+        $ref: "#/components/schemas/CreatorStarCounts"
+    ratingsDistributionPerYearMonthly:
+      type: object
+      description: Current votes grouped by UTC release year (YYYY) and release month (YYYY-MM) using the same date fallback. The catalog does not provide voting dates here.
+      additionalProperties:
+        type: object
+        additionalProperties:
+          $ref: "#/components/schemas/CreatorStarCounts"
+
+CreatorStarCounts:
+  type: object
+  description: Votes by star value. An item contributes only when all five catalog counts are nonnegative integers and sum to its reported TotalCount or fallback Count.
+  required: ["1", "2", "3", "4", "5"]
+  properties:
+    "1": {type: integer, minimum: 0}
+    "2": {type: integer, minimum: 0}
+    "3": {type: integer, minimum: 0}
+    "4": {type: integer, minimum: 0}
+    "5": {type: integer, minimum: 0}
+  example: {"1": 23, "2": 4, "3": 7, "4": 8, "5": 65}

@@ -12,6 +12,8 @@
 //
 // -----------------------------------------------------------------------------
 
+const {classifyPackType, packIdentities} = require('./packType');
+const {catalogPrice, itemPrices} = require("../utils/catalogPrices");
 const {resolveTitle} = require("../utils/titles");
 const {fetchCatalogSearchItems, sendPlayFabRequest, transformItem} = require("../utils/playfab");
 const {buildContentTypeFilter} = require("../utils/filter");
@@ -54,12 +56,12 @@ const CONTENT_KIND_ALIASES = {
 };
 
 const CONTENT_KIND_DEFS = {
-    skinpack: {contentTypes: ["MarketplaceDurableCatalog_V1.2"], tagsAll: ["skinpack"]},
-    world: {contentTypes: ["MarketplaceDurableCatalog_V1.2"], tagsAll: ["worldtemplate"]},
+    skinpack: {contentTypes: ["MarketplaceDurableCatalog_V1.2"]},
+    world: {contentTypes: ["MarketplaceDurableCatalog_V1.2"]},
     persona: {contentTypes: ["PersonaDurable"]},
-    addon: {contentTypes: ["MarketplaceDurableCatalog_V1.2"], tagsAll: ["addon"]},
-    resourcepack: {contentTypes: ["MarketplaceDurableCatalog_V1.2"], tagsAll: ["resourcepack"]},
-    mashup: {contentTypes: ["MarketplaceDurableCatalog_V1.2"], tagsAll: ["mashup"]},
+    addon: {contentTypes: ["MarketplaceDurableCatalog_V1.2"]},
+    resourcepack: {contentTypes: ["MarketplaceDurableCatalog_V1.2"]},
+    mashup: {contentTypes: ["MarketplaceDurableCatalog_V1.2"]},
     server: {contentTypes: ["3PServerContent_V1.2", "3PServerContent_V1.2_pf", "shell_3PServerContent_V1.2"]}
 };
 
@@ -227,7 +229,6 @@ function buildContentKindFilter(values) {
         if (!def) continue;
         const parts = [];
         if (def.contentTypes?.length) parts.push(orJoin(def.contentTypes.map(ct => `ContentType eq ${quoteString(ct)}`)));
-        if (def.tagsAll?.length) parts.push(buildContainsAllFilter("tags", def.tagsAll, "t"));
         clauses.push(andJoin(parts));
     }
 
@@ -353,8 +354,10 @@ function buildPlayFabFilter(filters) {
 
     const priceMin = toFiniteNumber(filters?.priceAmounts?.min);
     const priceMax = toFiniteNumber(filters?.priceAmounts?.max);
-    if (priceMin !== null) clauses.push(`DisplayProperties/price ge ${Math.max(0, priceMin)}`);
-    if (priceMax !== null) clauses.push(`DisplayProperties/price le ${Math.max(0, priceMax)}`);
+    if (typeof filters.priceAmounts?.currencyId !== "string" || !filters.priceAmounts.currencyId.trim()) {
+        if (priceMin !== null) clauses.push(`DisplayProperties/price ge ${Math.max(0, priceMin)}`);
+        if (priceMax !== null) clauses.push(`DisplayProperties/price le ${Math.max(0, priceMax)}`);
+    }
 
     const ratingMin = toFiniteNumber(filters.ratingMin);
     if (ratingMin !== null) clauses.push(`rating/average ge ${Math.max(0, ratingMin)}`);
@@ -376,34 +379,10 @@ function extractKeywordValues(item) {
     return out;
 }
 
-function extractPriceAmounts(item, currencyId) {
-    const amountValues = [];
-    const priceNodes = [];
-    if (Array.isArray(item?.Price?.Prices)) priceNodes.push(...item.Price.Prices);
-    if (Array.isArray(item?.PriceOptions?.Prices)) priceNodes.push(...item.PriceOptions.Prices);
-
-    for (const node of priceNodes) {
-        const amounts = Array.isArray(node?.Amounts) ? node.Amounts : [];
-        for (const amountEntry of amounts) {
-            const cid = amountEntry?.CurrencyId || amountEntry?.Id || amountEntry?.ItemId;
-            const amount = toFiniteNumber(amountEntry?.Amount);
-            if (amount === null) continue;
-            if (currencyId && cid !== currencyId) continue;
-            amountValues.push(amount);
-        }
-    }
-
-    if (!amountValues.length) {
-        const fallback = toFiniteNumber(item?.DisplayProperties?.price);
-        if (fallback !== null) amountValues.push(fallback);
-    }
-
-    return amountValues;
-}
-
 function applyApiLayerFilters(items, filters) {
     if (!items.length) return items;
 
+    const kinds = new Set(normalizeArray(filters.contentKinds).map(value => CONTENT_KIND_ALIASES[normalizeKindName(value)]));
     const friendlyIds = new Set(normalizeArray(filters.friendlyId).map(v => v.toLowerCase()));
     const keywordSet = new Set(normalizeArray(filters.keywords).map(v => v.toLowerCase()));
     const offerId = typeof filters.offerId === "string" ? filters.offerId.trim().toLowerCase() : "";
@@ -417,6 +396,7 @@ function applyApiLayerFilters(items, filters) {
     const purchasable = normalizeBoolean(filters.purchasable);
 
     return items.filter(item => {
+        if (kinds.size && item.ContentType === "MarketplaceDurableCatalog_V1.2" && !kinds.has(classifyPackType(item))) return false;
         if (friendlyIds.size) {
             const fid = String(item?.FriendlyId || "").toLowerCase();
             if (!friendlyIds.has(fid)) return false;
@@ -433,8 +413,8 @@ function applyApiLayerFilters(items, filters) {
         }
 
         if (packIdentityType) {
-            const identities = Array.isArray(item?.DisplayProperties?.packIdentity) ? item.DisplayProperties.packIdentity : [];
-            const found = identities.some(entry => String(entry?.type || "").toLowerCase() === packIdentityType);
+            const identities = packIdentities(item);
+            const found = identities.some(entry => String(entry.type || entry.Type || "").toLowerCase() === packIdentityType);
             if (!found) return false;
         }
 
@@ -452,11 +432,10 @@ function applyApiLayerFilters(items, filters) {
             if (itemPurchasable !== purchasable) return false;
         }
 
-        if (priceMin !== null || priceMax !== null) {
-            const amounts = extractPriceAmounts(item, currencyId || null);
-            if (!amounts.length) return false;
-            const inRange = amounts.some(v => (priceMin === null || v >= priceMin) && (priceMax === null || v <= priceMax));
-            if (!inRange) return false;
+        if (currencyId || priceMin !== null || priceMax !== null) {
+            const prices = currencyId ? itemPrices(item).filter(p => p.currencyId === currencyId) : [catalogPrice(item)];
+            if (!prices.some(p => p && (priceMin === null || p.amount >= priceMin)
+                && (priceMax === null || p.amount <= priceMax))) return false;
         }
 
         return true;
@@ -488,17 +467,10 @@ function parseSort(sort) {
         creationdate: it => Date.parse(it?.CreationDate || 0) || 0,
         lastmodifieddate: it => Date.parse(it?.LastModifiedDate || 0) || 0,
         startdate: it => Date.parse(it?.StartDate || 0) || 0,
-        priceamount: it => {
-            const amounts = extractPriceAmounts(it, null);
-            if (!amounts.length) return Number.POSITIVE_INFINITY;
-            return Math.min(...amounts);
-        },
+        priceamount: it => catalogPrice(it)?.amount ?? Number.POSITIVE_INFINITY,
         creatorname: it => String(it?.DisplayProperties?.creatorName || ""),
         purchasable: it => (it?.DisplayProperties?.purchasable ? 1 : 0),
-        packidentitytype: it => {
-            const identities = Array.isArray(it?.DisplayProperties?.packIdentity) ? it.DisplayProperties.packIdentity : [];
-            return String(identities[0]?.type || "");
-        }
+        packidentitytype: it => classifyPackType(it)
     };
 
     if (!Array.isArray(sort) || !sort.length) return {orderBy: "CreationDate desc", localSort: []};
@@ -597,7 +569,7 @@ function buildFacets(all) {
         creators.set(cn, (creators.get(cn) || 0) + 1);
         const ct = it.ContentType || it.contentType || "";
         if (ct) typeMap.set(ct, (typeMap.get(ct) || 0) + 1);
-        const price = it.DisplayProperties && typeof it.DisplayProperties.price === "number" ? it.DisplayProperties.price : null;
+        const price = catalogPrice(it)?.amount ?? null;
         if (typeof price === "number") {
             let bucket = `${prices[0]}-${prices[1]}`;
             for (let i = 0; i < prices.length - 1; i++) {
@@ -627,7 +599,8 @@ function buildFacets(all) {
 
 function hasLocalOnlyFilters(filters = {}) {
     return Boolean(
-        normalizeArray(filters.keywords).length
+        normalizeArray(filters.contentKinds).length
+        || normalizeArray(filters.keywords).length
         || (typeof filters.offerId === "string" && filters.offerId.trim())
         || (typeof filters.packIdentityType === "string" && filters.packIdentityType.trim())
         || (typeof filters.pieceType === "string" && filters.pieceType.trim())

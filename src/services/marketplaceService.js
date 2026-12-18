@@ -27,9 +27,11 @@ const {
     getItemReviews
 } = require("../utils/playfab");
 const {resolveTitle} = require("../utils/titles");
+const {storeReferences, isActiveWindow, resolvedStore} = require("../utils/catalogPrices");
 const {loadCreators, resolveCreatorId} = require("../utils/creators");
 const {buildFilter, buildDateFilter, buildContentTypeFilter, filterItemsByDate} = require("../utils/filter");
 const {sanitizeCatalogItem} = require("../utils/catalogSanitizer");
+const {thumbnailUrl} = require("../utils/catalogImages");
 const {SUBSCRIPTION_DEFS, subscriptionFilter} = require("../utils/marketplaceSubscriptions");
 const featuredServers = require("../config/featuredServers");
 const logger = require("../config/logger");
@@ -288,7 +290,7 @@ async function fetchStoresWithItemsInternal(titleId, maxStores) {
             const r = await getStoreItems(titleId, sid, OS);
             const items = r?.Items || r?.items || [];
             logger.debug(`[PF] GetStoreItems result storeId=${sid} items=${items.length}`);
-            return {Store: s, Items: items};
+            return {Store: resolvedStore(s, r?.Store), Items: items};
         })().catch(e => {
             const status = e?.status || e?.response?.status || 0;
             const msg = e?.response?.data?.error?.message || e?.message || "unknown";
@@ -329,6 +331,15 @@ async function fetchFriendlyItems(titleId, friendlyId) {
     return {items: await getItemsByIds(titleId, [items[0].Id], OS, ENRICH_BATCH, ENRICH_CONCURRENCY), found: true};
 }
 
+async function getActiveStores(alias) {
+    const stores = await fetchStoresWithItems(alias ? resolveTitle(alias) : PROD_TITLE_ID);
+    const now = Date.now();
+    return stores.filter(({Store}) => {
+        const dp = Store.DisplayProperties || {};
+        return (Store.Id || Store.id) && isActiveWindow(dp.startDate || Store.StartDate, dp.endDate || Store.EndDate, now);
+    });
+}
+
 function toSaleHeader(entry) {
     const raw = entry?.Store || entry || {};
     const dp = raw.DisplayProperties || {};
@@ -346,11 +357,7 @@ function toSaleHeader(entry) {
         platforms: raw.Platforms || [],
         virtualCurrencyPrices: raw.VirtualCurrencyPrices || null,
         realCurrencyPrices: raw.RealCurrencyPrices || null,
-        itemRefs: Array.isArray(raw.ItemReferences) ? raw.ItemReferences.map(r => ({
-            id: r.Id, prices: (r.Price?.Prices || []).flatMap(p => (p.Amounts || []).map(a => ({
-                currencyId: a.CurrencyId, amount: a.Amount
-            })))
-        })) : []
+        itemRefs: storeReferences(raw, entry.Items).map(({itemId, prices}) => ({id: itemId, prices}))
     };
 }
 
@@ -439,24 +446,10 @@ async function enrichItemWithStorePrices(titleId, itemId) {
     const cacheKey = `store-prices:${titleId}:${OS}:${STORE_MAX_FOR_PRICE_ENRICH}:${itemId}`;
     return dataCache.getOrSetAsync(cacheKey, async () => {
         const stores = await fetchStoresWithItems(titleId, STORE_MAX_FOR_PRICE_ENRICH);
-        if (!stores.length) return [];
-        const limited = stores.slice(0, STORE_MAX_FOR_PRICE_ENRICH);
-        const prices = [];
-        for (let i = 0; i < limited.length; i += STORE_CONCURRENCY) {
-            const chunk = limited.slice(i, i + STORE_CONCURRENCY);
-            const res = await Promise.all(chunk.map(async entry => {
-                const s = entry.Store;
-                const items = entry.Items;
-                const hit = items.find(si => si?.Item?.Id === itemId || si?.ItemId === itemId);
-                if (!hit) return null;
-                const amounts = (hit?.Price?.Prices || []).flatMap(p => (p.Amounts || []).map(a => ({
-                    currencyId: a.CurrencyId, amount: a.Amount
-                })));
-                return {storeId: s.Id || s.id, storeTitle: s.Title || s.Name, amounts};
-            }));
-            for (const x of res) if (x && x.amounts && x.amounts.length) prices.push(x);
-        }
-        return prices;
+        return stores.flatMap(({Store, Items}) => {
+            const amounts = storeReferences(Store, Items, itemId).flatMap(ref => ref.prices);
+            return amounts.length ? [{storeId: Store.Id || Store.id, storeTitle: Store.Title || Store.Name, amounts}] : [];
+        });
     }, STORE_PRICE_TTL_MS);
 }
 
@@ -549,11 +542,7 @@ function summarizeItem(it) {
     const startDate = it.StartDate || it.CreationDate || it.creationDate || null;
     const price = it.DisplayProperties && typeof it.DisplayProperties.price === "number" ? it.DisplayProperties.price : null;
     const contentType = it.ContentType || it.contentType || "";
-    let thumbnail = null;
-    if (Array.isArray(it.Images) && it.Images.length) {
-        const th = it.Images.find(img => (img.Type || "").toLowerCase() === "thumbnail") || it.Images[0];
-        if (th && th.Url) thumbnail = th.Url;
-    }
+    const thumbnail = thumbnailUrl(it);
     return {id, title, creatorName, startDate, price, contentType, thumbnail};
 }
 
@@ -593,9 +582,11 @@ function inc(map, key, delta = 1) {
     map.set(key, (map.get(key) || 0) + delta);
 }
 
-function starFromAvg(avg) {
-    if (typeof avg !== "number" || Number.isNaN(avg)) return null;
-    return Math.max(1, Math.min(5, Math.round(avg)));
+function ratingStarCounts(rating, total) {
+    if (!total) return [];
+    const counts = [1, 2, 3, 4, 5].map(stars => [stars, rating[`Count${stars}Star`]]);
+    if (counts.some(([, count]) => !Number.isSafeInteger(count) || count < 0)) return [];
+    return counts.reduce((sum, [, count]) => sum + count, 0) === total ? counts : [];
 }
 
 function bucketForPrice(p) {
@@ -959,23 +950,13 @@ module.exports = {
         });
     },
 
-    async fetchSales(query = {}, alias) {
+    getActiveStores,
+
+    async fetchSales(query = {}, alias, activeStores) {
         const titleId = alias ? resolveTitle(alias) : PROD_TITLE_ID;
         logger.debug(`[Sales] start titleId=${titleId}`);
-        const storesWithItems = await fetchStoresWithItems(titleId);
-        logger.debug(`[Sales] storesWithItems=${storesWithItems.length}`);
-        if (!storesWithItems.length) return {totalItems: 0, itemsPerCreator: {}, sales: {}};
-
-        const headers = storesWithItems.map(x => {
-            const s = x.Store;
-            if (!s.ItemReferences && Array.isArray(x.Items)) {
-                s.ItemReferences = x.Items.map(i => ({
-                    Id: i?.Item?.Id || i?.ItemId, Price: i?.Price
-                })).filter(r => r.Id);
-            }
-            return toSaleHeader({Store: s});
-        }).filter(h => h.id && (!h.starts || Date.parse(h.starts) <= Date.now())
-            && (!h.expires || Date.parse(h.expires) > Date.now()));
+        const headers = (activeStores ?? await getActiveStores(alias)).map(toSaleHeader);
+        if (!headers.length) return {totalItems: 0, itemsPerCreator: {}, sales: {}};
 
         logger.debug(`[Sales] headers=${headers.length}`);
         for (const h of headers) {
@@ -1087,6 +1068,7 @@ module.exports = {
 
         let totalRatingCount = 0;
         let sumAvgRatings = 0;
+        let ratedItems = 0;
 
         let purchTrue = 0;
         let purchFalse = 0;
@@ -1134,15 +1116,15 @@ module.exports = {
             realEURTotal += real.EUR || 0;
 
             const r = it.Rating || {};
-            const avg = (typeof r.Average === "number") ? r.Average : null;
-            const cnt = (typeof r.TotalCount === "number") ? r.TotalCount : (typeof r.Count === "number" ? r.Count : 0);
+            const reportedCount = r.TotalCount ?? r.Count;
+            const cnt = Number.isSafeInteger(reportedCount) && reportedCount > 0 ? reportedCount : 0;
             totalRatingCount += cnt;
-            if (avg !== null) sumAvgRatings += avg;
-
-            const rounded = starFromAvg(avg);
-            if (rounded && cnt > 0) {
-                ratingsDistributionGlobal.set(rounded, (ratingsDistributionGlobal.get(rounded) || 0) + cnt);
+            if (cnt && Number.isFinite(r.Average) && r.Average >= 1 && r.Average <= 5) {
+                sumAvgRatings += r.Average;
+                ratedItems++;
             }
+            const starCounts = ratingStarCounts(r, cnt);
+            for (const [stars, count] of starCounts) inc(ratingsDistributionGlobal, stars, count);
 
             const dRaw = it.StartDate || it.CreationDate || null;
             const d = dRaw ? new Date(dRaw) : null;
@@ -1160,14 +1142,11 @@ module.exports = {
                 inc(itemsPerYearMonth.get(year), month, 1);
 
                 if (!ratingsPerYear.has(year)) ratingsPerYear.set(year, new Map([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]));
-                if (rounded && cnt > 0) {
-                    ratingsPerYear.get(year).set(rounded, (ratingsPerYear.get(year).get(rounded) || 0) + cnt);
-                }
                 if (!ratingsPerYearMonth.has(year)) ratingsPerYearMonth.set(year, new Map());
                 if (!ratingsPerYearMonth.get(year).has(month)) ratingsPerYearMonth.get(year).set(month, new Map([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]));
-                if (rounded && cnt > 0) {
-                    const mm = ratingsPerYearMonth.get(year).get(month);
-                    mm.set(rounded, (mm.get(rounded) || 0) + cnt);
+                for (const [stars, count] of starCounts) {
+                    inc(ratingsPerYear.get(year), stars, count);
+                    inc(ratingsPerYearMonth.get(year).get(month), stars, count);
                 }
 
                 const purch = isPurchasable(it);
@@ -1243,7 +1222,7 @@ module.exports = {
             lastItem: lastItemFull || null,
             totalValue: totalValue || 0,
             highestPrice: highestPrice ?? 0,
-            avgRating: totalItems ? Math.round(sumAvgRatings / totalItems) : 0,
+            avgRating: ratedItems ? Math.round(sumAvgRatings / ratedItems) : 0,
             realMoneyValue: {USD: realUSDTotal, EUR: realEURTotal},
             itemsPerYear: objFromMap(itemsPerYear),
             itemsPerYearMonthly: objNestedMap(itemsPerYearMonth),

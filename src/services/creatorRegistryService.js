@@ -19,6 +19,7 @@ const {loadCreators, saveCreators} = require("../utils/creators");
 const {resolveTitle} = require("../utils/titles");
 const {fetchMCToken} = require("./featuredServersService");
 const playfab = require("../utils/playfab");
+const {catalogImages, imageRole, imageUrl} = require("../utils/catalogImages");
 const {dataCache} = require("../config/cache");
 const logger = require("../config/logger");
 
@@ -60,13 +61,13 @@ async function fetchCreatorImageMap(titleId) {
         const total = typeof data.Count === "number" ? data.Count : null;
         for (const item of data.Items) {
             if (item?.ContentType !== "OfferCollectionQueries_V3.0" || !item.Tags?.includes("collection.creator")) continue;
-            const thumbnail = (item.Images || []).find(image =>
-                String(image?.Type || image?.Tag || "").toLowerCase() === "thumbnail" && validImageUrl(image.Url));
+            const thumbnail = catalogImages(item).find(image =>
+                imageRole(image) === "Thumbnail" && validImageUrl(imageUrl(image)));
             if (!thumbnail) continue;
             const ids = item.DisplayProperties?.creatorIds;
             if (!Array.isArray(ids)) continue;
             for (const id of ids) {
-                if (typeof id === "string" && !images.has(id)) images.set(id, thumbnail.Url);
+                if (typeof id === "string" && !images.has(id)) images.set(id, imageUrl(thumbnail));
             }
         }
         if (data.Items.length === 0) {

@@ -284,7 +284,7 @@ Optional generator inputs are `CATALOG_BRIDGE_TOKEN_SUB`, `CATALOG_BRIDGE_TOKEN_
 | `MULTILANG_ALL`                | `true`  | Enrich via `GetItems` for all results |
 | `MULTILANG_ENRICH_BATCH`       | `100`   | Requested `GetItems` batch size; PlayFab calls are capped at 50 IDs |
 | `MULTILANG_ENRICH_CONCURRENCY` | `5`     | `GetItems` concurrency                |
-| `STORE_MAX_FOR_PRICE_ENRICH`   | `500`   | Stores consulted per item (prices)    |
+| `STORE_MAX_FOR_PRICE_ENRICH`   | `12`    | Stores consulted per item (prices)    |
 | `STORE_PRICE_TTL_MS`           | `120000` | Computed item store-price cache TTL (ms) |
 
 ### Reviews
@@ -392,7 +392,7 @@ Cache  ◄─────────────────────── 
 
 ## Security Model
 
-* **Auth**: All routes require `Authorization: Bearer <jwt>` *except* `/login`, `/openapi.json`, `/docs` (when enabled), and, by default, `GET /marketplace/mc-token`. The token route also becomes admin-only when `EXPOSE_SENSITIVE_CATALOG_FIELDS=true`.
+* **Auth** — Use `Authorization: Bearer <jwt>` for protected endpoints, including `GET /marketplace/mc-token`. The public endpoints include `/login`, `/openapi.json`, `/docs` (when enabled) and the four local catalog routes listed below.
 * **Roles**: `role=admin` is required for:
 
   * `GET /session/:alias`
@@ -423,7 +423,7 @@ Response:
 The token encodes `{ role: "admin" }` for admin credentials. Use it via `Authorization: Bearer <jwt>`.
 
 **GET `/marketplace/mc-token`**
-Returns a Minecraft Services token for the configured primary title (`FEATURED_PRIMARY_ALIAS` → `DEFAULT_ALIAS` → `TITLE_ID`). !!!No Auth Token required!!!.
+Returns a Minecraft Services token for the configured primary title (`FEATURED_PRIMARY_ALIAS` → `DEFAULT_ALIAS` → `TITLE_ID`). Requires a Bearer token.
 
 Response:
 
@@ -481,8 +481,13 @@ Response:
 
 | Method | Path                                               | Description                            |
 | ------ | -------------------------------------------------- | -------------------------------------- |
+| GET    | `/marketplace/browse`                              | Public catalog cards and cursor pagination |
+| GET    | `/marketplace/home`                                | Public discovery blocks               |
+| GET    | `/marketplace/index-stats`                         | Public counts by scope and category   |
+| GET    | `/marketplace/coverage`                            | Public snapshot and import status     |
 | GET    | `/marketplace/all/:alias`                          | Entire catalog (optionally `?tag=...`) |
 | GET    | `/marketplace/creator-pages/:alias`                | All creator pages (optionally `?creatorName=...`) |
+| GET    | `/marketplace/:creatorName/stats`                  | Catalog statistics and star counts    |
 | GET    | `/marketplace/latest/:alias`                       | Latest items (`?count<=50`)            |
 | GET    | `/marketplace/popular/:alias`                      | Popular by `rating/totalcount`         |
 | GET    | `/marketplace/free/:alias`                         | Free items                             |
@@ -507,7 +512,7 @@ Response:
 | GET    | `/marketplace/featured-servers`                    | Curated featured servers               |
 | GET    | `/marketplace/featured-content`                    | Featured persona items                 |
 | GET    | `/marketplace/mc-token`                           | MC token for primary title             |
-| GET    | `/marketplace/sales`                               | Aggregated sales across aliases        |
+| GET    | `/marketplace/sales`                               | Active sales for the default title     |
 | GET    | `/marketplace/sales/:alias`                        | Aggregated sales for one alias         |
 | POST   | `/marketplace/search/advanced/:alias`              | Advanced search + facets or cursor mode |
 
@@ -585,6 +590,19 @@ Remove an alias mapping.
 
 Paginated list of creators with `creatorName`, `displayName`, and `imageUrl`. Images are matched by creator entity ID from Minecraft Creator Collections (`OfferCollectionQueries_V3.0`, tag `collection.creator`) and cached for six hours by default (`CREATOR_IMAGES_TTL_MS`). Creators without an available image return `imageUrl: null`. The endpoint waits at most two seconds for a refresh, then returns stored images while the refresh continues. The creator registry watcher persists image URLs and reports image changes.
 
+#### Public catalog index
+
+These four GET routes read the local production snapshot without a Bearer token or title alias.
+
+* `/marketplace/browse?category=world&sort=price&limit=24` returns cards, counts, pagination and coverage. Pass `pagination.nextCursor` as `cursor` with the same filters, sort order and limit. Replaced snapshots remain readable for two minutes. Restart without a cursor after HTTP 409.
+* `/marketplace/home` returns up to 12 items in each of `latest`, `free`, `addons`, `skinpacks`, `popular` and `trending`. An optional `creator` limits the blocks to one creator.
+* `/marketplace/index-stats` counts current cards by scope and category. Archived cards count toward `scopes.archive`.
+* `/marketplace/coverage` reports snapshot age, import progress and the last sync outcome. Until the first import completes, browse reports `coverage.status=partial` and `meta.total=null`.
+
+Browse defaults to `scope=marketplace`. Use `offers` for marketplace, persona and server cards or `all` to include raw records. The `category` filter accepts `world` and `worldtemplate`. Cards and counts keep the name `worldtemplate`. Use `packType` for an exact contained pack type. Creator, tag, platform, date, price and rating filters apply before pagination. See [all browse parameters](src/docs/paths/catalog-index.yaml).
+
+Search cards and browse price filters use a valid `DisplayProperties.price` first. If absent, the valid catalog price options must agree on an amount. Unknown prices sort last in browse and do not match price bounds or `free=true`. These filters use catalog prices independently of temporary store discounts. A full sync restores data omitted by older snapshots, such as nested skin counts and pack identities.
+
 #### `GET /marketplace/all/:alias`
 
 All catalog items for an alias, optional `?tag=...`. Supports server-side pagination. `ResolvedReferences` are only included with `?expand=refs`.
@@ -594,6 +612,10 @@ All catalog items for an alias, optional `?tag=...`. Supports server-side pagina
 Returns all `CreatorPageManifest_V1.0.0` catalog items for the alias, including `DisplayProperties.header`, `pageTabs`, `screenLayoutQueries`, and images. Fetches all upstream pages without a date restriction. Optional `?creatorName=Kora%20Studios` selects one creator using the registered `creatorName` or `displayName`, ignoring case and whitespace. Unknown aliases or creators return 404; creators without a page return an empty array.
 
 Uses the existing Bearer authentication, cache and ETag handling. Without pagination the response is an array; `page`/`pageSize` or `skip`/`limit` return `{items, meta}` with the total matching page count. Pagination is applied locally after fetching all matching manifests.
+
+#### `GET /marketplace/:creatorName/stats`
+
+`ratingsDistribution` sums actual one-to-five-star counts. Items with missing counters or counters that disagree with the reported total still contribute valid vote totals to `ratingStats.totalCount`. The yearly and monthly distributions group current votes by the item's UTC release date, falling back to its creation date. Vote dates are unavailable. `avgRating` is the rounded, unweighted mean of valid item averages with at least one vote.
 
 #### `GET /marketplace/latest/:alias?count=10`
 
@@ -610,6 +632,8 @@ Items with `displayProperties/price = 0`.
 #### `GET /marketplace/availability/:alias/:itemId`
 
 Returns platform and language availability, client-version constraints, Marketplace Pass and Realms Plus windows, catalog and store prices, sale windows, and upstream catalog deep links. The response intentionally excludes binary content URLs and keys. Store membership is indexed with `DATA_TTL_MS` and processed with `STORE_CONCURRENCY`, avoiding extra Availability-specific configuration.
+
+Each read evaluates the item and store windows, including the start and excluding the end. `isFree` requires an available item with a zero catalog price or an active store with at least one valid price and only zero amounts for that item. A missing price or `tag.free` alone cannot establish that an item is free.
 
 #### `GET /marketplace/marketplace-pass/:alias`
 
@@ -716,10 +740,10 @@ Date filters are pushed into PlayFab search where possible and can be combined w
 
 #### `GET /marketplace/details/:alias/:itemId?expand=prices,reviews,refs`
 
-* `prices`: fetch store prices for the item (bounded by `STORE_MAX_FOR_PRICE_ENRICH`).
-* `reviews`: include `GetItemReviewSummary` + `GetItemReviews` sample (`REVIEWS_FETCH_COUNT`).
-* `refs`: resolve `ItemReferences` to full items and return under `ResolvedReferences`.
-* `fresh=true`: bypass application caches and retrieve the current item with Catalog V2 `GetItem`.
+* `prices` includes prices from direct references and resolved items in the first `STORE_MAX_FOR_PRICE_ENRICH` stores (default 12). Check the availability endpoint for active store windows.
+* `reviews` includes the review summary and a sample of recent reviews (`REVIEWS_FETCH_COUNT`).
+* `refs` or `references` resolves `ItemReferences` to full items under `ResolvedReferences`.
+* Add `&fresh=true` to read the current item with Catalog V2 `GetItem` and bypass the details cache. Store prices and referenced items can still use their own caches.
 
 Catalog V2 `SearchItems` cursor pagination is the default for new search integrations. Legacy `page`, `pageSize`, `skip`, and `limit` pagination remains compatible, but responses using it include `Deprecation: true`; migrate clients to `/marketplace/search/items/:alias` and `continuationToken`. Raw upstream items remain disabled by default. An administrator can explicitly restore the legacy `includeRaw=true` response by enabling `EXPOSE_SENSITIVE_CATALOG_FIELDS=true`; this also restricts marketplace access to admin JWTs while enabled.
 
@@ -800,7 +824,7 @@ Returns the Minecraft Services authorization token for the configured primary ti
 
 #### `GET /marketplace/sales` and `/marketplace/sales/:alias`
 
-Aggregate store sales with item details. Optional `?creator=<displayName>` filters to a single creator. Each item reports `availability` as `available` or `unavailable`. The top-level `unavailableItemIds` array lists distinct IDs whose details could not be resolved.
+Without an alias, sales uses the configured default title (`TITLE_ID`). Both routes aggregate active store sales with item details and recheck store windows on each read. Optional `?creator=<displayName>` filters to a single creator. Each item reports `availability` as `available` or `unavailable`. The top-level `unavailableItemIds` array lists distinct IDs whose details could not be resolved.
 
 ```json
 {
@@ -889,7 +913,7 @@ The following filters are pushed directly to PlayFab OData in `Catalog/Search`:
 * `contentType`, `contentTypes`
 * `contentKinds` (`skinpack`, `world`, `persona`, `addon`, `resourcepack`, `mashup`, `server`)
 * `creationDate`, `lastModifiedDate`, `startDate`
-* `priceAmounts.min/max` (via `DisplayProperties/price`)
+* `priceAmounts.min/max` via `DisplayProperties/price` when no `currencyId` is specified
 * `ratingMin` (via `rating/average`)
 * `creatorName`
 * `purchasable`
@@ -899,7 +923,7 @@ The following filters are additionally evaluated in the API layer (when PlayFab 
 * `keywords`
 * `offerId`
 * `packIdentityType`
-* `priceAmounts`, including optional `currencyId` checks via `Price/PriceOptions`.
+* `priceAmounts` checks inclusive price bounds. With a `currencyId`, only matching prices qualify. Without one, the catalog display price takes precedence over other options for filtering, sorting and facets.
 
 **Sorting**
 
@@ -1146,13 +1170,13 @@ def verify(sig, body, secret):
 
 ## Data Model (Transformed Item)
 
-Items are normalized by `utils/playfab.transformItem()`:
+Items are normalized by `utils/playfab.transformItem()`. Image tags are preserved. Clients should accept additional image roles such as `Panorama`, `PackIcon`, `KeyArt`, `Hero` and `Banner` alongside `Thumbnail` and `Screenshot`. Unknown roles can also appear.
 
 ```ts
 type TransformedImage = {
   Id: string;
   Tag: string;
-  Type: "Thumbnail" | "Screenshot";
+  Type: string;
   Url: string;
 };
 type TransformedItem = {

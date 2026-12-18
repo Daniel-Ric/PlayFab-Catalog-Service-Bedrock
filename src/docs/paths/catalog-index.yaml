@@ -1,50 +1,181 @@
 /marketplace/browse:
   get:
-    summary: Browse a complete persistent catalog snapshot
-    description: Public card metadata. Cursor binds query and snapshot. Replaced snapshots remain readable for two minutes; expired cursors return 409 and require restarting pagination. Creator names match offer aliases without expanding through shared upload accounts. See CATALOG_INDEX.md for all filters.
+    summary: Browse public cards from the local production catalog
+    description: |
+      Filters apply together before pagination. Until the first import completes, coverage.status is partial and meta.total is null.
+      A complete or stale snapshot reports the exact total for that snapshot.
+
+      Price filters and sorting use the display price first. If it is missing, the valid catalog price options must agree on the amount.
+      Unknown prices sort last and do not match price bounds or the free-only filter.
+
+      Date bounds are inclusive. Supply an ISO timestamp or a YYYY-MM-DD date.
+      A date alone starts at 00:00:00.000 UTC for From and ends at 23:59:59.999 UTC for To.
     security: []
     tags: [Marketplace]
     parameters:
       - in: query
         name: limit
+        description: Number of cards per page. Keep this value unchanged when using a cursor.
         schema: {type: integer, minimum: 1, maximum: 1000, default: 24}
       - in: query
         name: cursor
+        description: |
+          Pass pagination.nextCursor from the previous page with the same filters, sort order and limit.
+          Replaced snapshots remain readable for two minutes. Restart without a cursor after HTTP 409.
         schema: {type: string, maxLength: 8192}
       - in: query
         name: scope
-        schema: {type: string, enum: [marketplace, persona, server, raw, all, offers]}
+        description: |
+          Select one scope or use offers to combine marketplace, persona and server.
+          The all scope also includes raw records. The archived filter applies to every scope.
+        schema: {type: string, enum: [marketplace, persona, server, raw, all, offers], default: marketplace}
+      - in: query
+        name: archived
+        description: Set to true to return only archived records. By default only current records are returned.
+        schema: {type: boolean, default: false}
       - in: query
         name: category
+        description: |
+          Marketplace categories are addon, mashup, worldtemplate, resourcepack, skinpack and other.
+          The input alias world selects worldtemplate. Cards and category counts always use worldtemplate for worlds.
+          The other scopes use persona, server or raw as their category.
+        schema: {type: string}
+        example: worldtemplate
+      - in: query
+        name: packType
+        description: Match the exact, case-sensitive type of any pack identity on the card.
         schema: {type: string}
       - in: query
+        name: contentTypes
+        description: Match any of the comma-separated, case-sensitive content types. Omit spaces around commas.
+        schema: {type: string}
+        example: MarketplaceDurableCatalog_V1.2,PersonaDurable
+      - in: query
         name: creator
+        description: Match an indexed creator name or alias, ignoring case, punctuation and spaces. The normalized name can contain up to 200 characters. Shared uploader accounts do not expand the match.
+        schema: {type: string}
+      - in: query
+        name: creatorId
+        description: Match the exact creatorId on the indexed card.
         schema: {type: string}
       - in: query
         name: q
+        description: Find a case-insensitive substring in localized titles, creator aliases or tags.
         schema: {type: string, maxLength: 200}
       - in: query
+        name: tag
+        description: Require one exact, case-sensitive tag.
+        schema: {type: string}
+      - in: query
+        name: tagsAll
+        description: Require every comma-separated, case-sensitive tag. Omit spaces around commas.
+        schema: {type: string}
+      - in: query
+        name: platform
+        description: Match an exact entry in the card's Platforms array.
+        schema: {type: string}
+        example: android.googleplay
+      - in: query
         name: pieceType
+        description: Match one piece type regardless of case. Use scope=persona for persona pieces.
         schema: {type: string}
         example: persona_capes
       - in: query
         name: excludePieceTypes
+        description: Exclude comma-separated piece types regardless of case.
         schema: {type: string}
         example: persona_emote,persona_capes
+      - in: query
+        name: free
+        description: Set to true for cards with a catalog price of zero. False leaves prices unrestricted.
+        schema: {type: boolean, default: false}
+      - in: query
+        name: purchasable
+        description: Match the catalog purchasable flag. Omit this filter to include cards with a missing flag.
+        schema: {type: boolean}
+      - in: query
+        name: minPrice
+        description: Inclusive lower bound on the catalog price.
+        schema: {type: number, minimum: 0}
+      - in: query
+        name: maxPrice
+        description: Inclusive upper bound on the catalog price.
+        schema: {type: number, minimum: 0}
+      - in: query
+        name: minRating
+        description: Inclusive lower bound on the average rating. Missing averages count as zero.
+        schema: {type: number, minimum: 0}
+      - in: query
+        name: maxRating
+        description: Inclusive upper bound on the average rating. Missing averages count as zero.
+        schema: {type: number, minimum: 0}
+      - in: query
+        name: minRatingCount
+        description: Minimum number of votes. Missing totals default to zero.
+        schema: {type: number, minimum: 0}
+      - in: query
+        name: startDateFrom
+        description: Earliest StartDate. Falls back to CreationDate when StartDate is absent.
+        schema: {type: string}
+        example: '2026-01-01'
+      - in: query
+        name: startDateTo
+        description: Latest StartDate. Falls back to CreationDate when StartDate is absent.
+        schema: {type: string}
+        example: '2026-01-31'
+      - in: query
+        name: creationDateFrom
+        description: Earliest CreationDate.
+        schema: {type: string}
+      - in: query
+        name: creationDateTo
+        description: Latest CreationDate.
+        schema: {type: string}
+      - in: query
+        name: lastModifiedDateFrom
+        description: Earliest LastModifiedDate.
+        schema: {type: string}
+        example: '2026-01-01T12:00:00Z'
+      - in: query
+        name: lastModifiedDateTo
+        description: Latest LastModifiedDate.
+        schema: {type: string}
+      - in: query
+        name: sort
+        description: |
+          latest uses StartDate with CreationDate as a fallback. created and modified use CreationDate and LastModifiedDate.
+          popular uses total votes, rating uses the average and trending uses vote growth per hour.
+          Ties sort by ascending item ID.
+        schema: {type: string, enum: [latest, popular, title, price, trending, created, modified, rating], default: latest}
+      - in: query
+        name: dir
+        description: Defaults to asc for title and price, and desc for all other sort fields.
+        schema: {type: string, enum: [asc, desc]}
     responses:
       '200': {description: "Items, pagination, and explicit snapshot coverage"}
-      '400': {description: Invalid query or cursor}
-      '409': {description: Snapshot changed}
+      '400': {description: Invalid filter value or cursor that is malformed or belongs to a different query}
+      '409': {description: The cursor's snapshot has expired. Restart pagination without the cursor.}
 /marketplace/home:
   get:
-    summary: Bounded discovery blocks from the local catalog index
+    summary: Get discovery blocks from the local production catalog
+    description: |
+      Each of the latest, free, addons, skinpacks, popular and trending blocks contains up to 12 marketplace cards.
+      Without a creator filter, each block includes up to three cards per creator.
+      Trending requires positive vote growth measured within the last 26 hours.
     security: []
     tags: [Marketplace]
+    parameters:
+      - in: query
+        name: creator
+        description: Limit all blocks to one indexed creator name or alias and lift the three-card creator limit. The normalized name can contain up to 200 characters.
+        schema: {type: string}
     responses:
       '200': {description: At most 12 cards in each of six blocks plus coverage}
+      '400': {description: Creator name exceeds the normalized length limit}
 /marketplace/index-stats:
   get:
-    summary: Separate offer, persona, raw and archive counts
+    summary: Get catalog counts by scope and category
+    description: Archived cards count toward scopes.archive only. Current world cards count toward categories.worldtemplate.
     security: []
     tags: [Marketplace]
     responses:

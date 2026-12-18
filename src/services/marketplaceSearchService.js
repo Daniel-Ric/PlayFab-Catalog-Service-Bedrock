@@ -18,6 +18,8 @@ const {
     transformItem
 } = require("../utils/playfab");
 const {sanitizeCatalogItem} = require("../utils/catalogSanitizer");
+const {catalogImages, imageRole, thumbnailUrl} = require("../utils/catalogImages");
+const {catalogPrice} = require("../utils/catalogPrices");
 
 const OS = process.env.OS || "iOS";
 const MAX_SEARCH_COUNT = 50;
@@ -110,20 +112,12 @@ function localizedValue(map, language) {
 }
 
 function normalizeImages(item) {
-    const images = Array.isArray(item?.Images) ? item.Images : Array.isArray(item?.images) ? item.images : [];
-    return images.map(img => ({
+    return catalogImages(item).map(img => ({
         id: img?.Id || img?.id || "",
         tag: img?.Tag || img?.tag || "",
-        type: img?.Type || img?.type || "",
+        type: imageRole(img),
         url: img?.Url || img?.url || ""
     })).filter(img => img.url || img.id);
-}
-
-function thumbnailFrom(images) {
-    const hit = images.find(img => String(img.type || img.tag || "").toLowerCase() === "thumbnail")
-        || images.find(img => String(img.tag || "").toLowerCase() === "thumbnail")
-        || images[0];
-    return hit?.url || null;
 }
 
 function friendlyIdFrom(item) {
@@ -138,26 +132,6 @@ function normalizeAlternateIds(ids) {
         type: entry?.Type || entry?.type || "",
         value: entry?.Value || entry?.value || ""
     })).filter(entry => entry.type && entry.value);
-}
-
-function firstPrice(item) {
-    const dp = item?.DisplayProperties || item?.displayProperties || {};
-    if (typeof dp.price === "number") return {amount: dp.price, currencyId: "Minecoins"};
-    const priceNodes = [];
-    if (Array.isArray(item?.PriceOptions?.Prices)) priceNodes.push(...item.PriceOptions.Prices);
-    if (Array.isArray(item?.Price?.Prices)) priceNodes.push(...item.Price.Prices);
-    for (const price of priceNodes) {
-        const amounts = Array.isArray(price?.Amounts) ? price.Amounts : [];
-        for (const amount of amounts) {
-            const value = Number(amount?.Amount);
-            if (!Number.isFinite(value)) continue;
-            return {
-                amount: value,
-                currencyId: amount?.CurrencyId || amount?.ItemId || amount?.Id || null
-            };
-        }
-    }
-    return null;
 }
 
 function normalizeRating(item) {
@@ -191,9 +165,9 @@ function normalizeSearchItem(item, language, includeRaw = false) {
         creatorId: item?.CreatorId || item?.creatorId || (item?.CreatorEntityKey?.Type && item?.CreatorEntityKey?.Id
             ? `${item.CreatorEntityKey.Type}!${item.CreatorEntityKey.Id}` : item?.CreatorEntityKey?.Id) || null,
         creatorName: item?.DisplayProperties?.creatorName || item?.displayProperties?.creatorName || "",
-        thumbnail: thumbnailFrom(images),
+        thumbnail: thumbnailUrl(item),
         images,
-        price: firstPrice(item),
+        price: catalogPrice(item),
         rating: normalizeRating(item),
         contentType: item?.ContentType || item?.contentType || "",
         tags: Array.isArray(item?.Tags) ? item.Tags : Array.isArray(item?.tags) ? item.tags : [],
@@ -530,8 +504,8 @@ function auditOne(item, languages = []) {
     const issues = [];
 
     if (!images.length) issues.push("missingImages");
-    if (!images.some(img => String(img.type || img.tag || "").toLowerCase() === "thumbnail")) issues.push("missingThumbnail");
-    if (!images.some(img => String(img.type || img.tag || "").toLowerCase() === "screenshot")) issues.push("missingScreenshots");
+    if (!images.some(img => img.type === "Thumbnail" && img.url)) issues.push("missingThumbnail");
+    if (!images.some(img => img.type === "Screenshot" && img.url)) issues.push("missingScreenshots");
     if (images.some(img => img.url && !validUrl(img.url))) issues.push("invalidImageUrl");
     if (!contents.length) issues.push("missingContents");
     if (contents.some(content => content?.Url && !validUrl(content.Url))) issues.push("invalidContentUrl");

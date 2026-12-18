@@ -18,6 +18,7 @@ const logger = require("../config/logger");
 const marketplaceService = require("./marketplaceService");
 const {resolveTitle} = require("../utils/titles");
 const {projectCatalogItem} = require("../utils/projectors");
+const {transformImages} = require("../utils/catalogImages");
 const {sanitizeCatalogItem, sensitiveEventFieldsEnabled} = require("../utils/catalogSanitizer");
 const {createNonOverlappingRunner} = require("../utils/watcherRun");
 const {readJson, writeJsonAtomicAsync} = require("../utils/storage");
@@ -53,12 +54,6 @@ function itemId(item) {
     return item?.Id || item?.id || null;
 }
 
-function itemImages(item) {
-    if (Array.isArray(item?.Images)) return item.Images;
-    if (Array.isArray(item?.images)) return item.images;
-    return [];
-}
-
 function lastModifiedDateOf(item) {
     return item?.LastModifiedDate || item?.lastModifiedDate || null;
 }
@@ -79,7 +74,7 @@ function hashSubscriptionItem(item, subscriptionKey) {
         Tags: itemTags(item).map(tag => String(tag).toLowerCase()).sort(),
         ContentType: item?.ContentType || item?.contentType,
         Platforms: item?.Platforms || item?.platforms,
-        Images: itemImages(item).map(i => [i.Tag || i.tag, i.Type || i.type, i.Url || i.url]),
+        Images: transformImages(item).map(i => [i.Tag, i.Type, i.Url]),
         DisplayProperties: itemDisplayProperties(item),
         LastModifiedDate: lastModifiedDateOf(item),
         StartDate: startDateOf(item),

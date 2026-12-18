@@ -1,5 +1,13 @@
 # Changelog
 
+## 19.0.1 (2026-12-18)
+
+### Build and maintenance
+
+- Update production dependencies
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v19.0.0...v19.0.1) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.0.1/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.0.1/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 19.0.0 (2026-12-18)
 
 ### Breaking changes

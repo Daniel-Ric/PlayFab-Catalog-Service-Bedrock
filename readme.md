@@ -392,7 +392,7 @@ Cache  ◄─────────────────────── 
 
 ## Security Model
 
-* **Auth** — Use `Authorization: Bearer <jwt>` for protected endpoints, including `GET /marketplace/mc-token`. The public endpoints include `/login`, `/openapi.json`, `/docs` (when enabled).
+* **Auth** — Use `Authorization: Bearer <jwt>` for protected endpoints, including `GET /marketplace/mc-token`. The public endpoints include `/login`, `/openapi.json`, `/docs` (when enabled) and the four local catalog routes listed below.
 * **Roles**: `role=admin` is required for:
 
   * `GET /session/:alias`
@@ -481,6 +481,10 @@ Response:
 
 | Method | Path                                               | Description                            |
 | ------ | -------------------------------------------------- | -------------------------------------- |
+| GET    | `/marketplace/browse`                              | Public catalog cards and cursor pagination |
+| GET    | `/marketplace/home`                                | Public discovery blocks               |
+| GET    | `/marketplace/index-stats`                         | Public counts by scope and category   |
+| GET    | `/marketplace/coverage`                            | Public snapshot and import status     |
 | GET    | `/marketplace/all/:alias`                          | Entire catalog (optionally `?tag=...`) |
 | GET    | `/marketplace/creator-pages/:alias`                | All creator pages (optionally `?creatorName=...`) |
 | GET    | `/marketplace/:creatorName/stats`                  | Catalog statistics and star counts    |
@@ -585,6 +589,19 @@ Remove an alias mapping.
 #### `GET /creators`
 
 Paginated list of creators with `creatorName`, `displayName`, and `imageUrl`. Images are matched by creator entity ID from Minecraft Creator Collections (`OfferCollectionQueries_V3.0`, tag `collection.creator`) and cached for six hours by default (`CREATOR_IMAGES_TTL_MS`). Creators without an available image return `imageUrl: null`. The endpoint waits at most two seconds for a refresh, then returns stored images while the refresh continues. The creator registry watcher persists image URLs and reports image changes.
+
+#### Public catalog index
+
+These four GET routes read the local production snapshot without a Bearer token or title alias.
+
+* `/marketplace/browse?category=world&sort=price&limit=24` returns cards, counts, pagination and coverage. Pass `pagination.nextCursor` as `cursor` with the same filters, sort order and limit. Replaced snapshots remain readable for two minutes. Restart without a cursor after HTTP 409.
+* `/marketplace/home` returns up to 12 items in each of `latest`, `free`, `addons`, `skinpacks`, `popular` and `trending`. An optional `creator` limits the blocks to one creator.
+* `/marketplace/index-stats` counts current cards by scope and category. Archived cards count toward `scopes.archive`.
+* `/marketplace/coverage` reports snapshot age, import progress and the last sync outcome. Until the first import completes, browse reports `coverage.status=partial` and `meta.total=null`.
+
+Browse defaults to `scope=marketplace`. Use `offers` for marketplace, persona and server cards or `all` to include raw records. The `category` filter accepts `world` and `worldtemplate`. Cards and counts keep the name `worldtemplate`. Use `packType` for an exact contained pack type. Creator, tag, platform, date, price and rating filters apply before pagination. See [all browse parameters](src/docs/paths/catalog-index.yaml).
+
+Search cards and browse price filters use a valid `DisplayProperties.price` first. If absent, the valid catalog price options must agree on an amount. Unknown prices sort last in browse and do not match price bounds or `free=true`. These filters use catalog prices independently of temporary store discounts. A full sync restores data omitted by older snapshots, such as nested skin counts and pack identities.
 
 #### `GET /marketplace/all/:alias`
 

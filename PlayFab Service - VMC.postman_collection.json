@@ -3389,9 +3389,23 @@
                     "details",
                     "{{alias_prod}}",
                     "{{itemId}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "fresh",
+                      "value": "true",
+                      "disabled": true,
+                      "description": "Fetch the current base item with Catalog/GetItem and bypass the details cache. Defaults to false."
+                    },
+                    {
+                      "key": "expand",
+                      "value": "prices,reviews,refs",
+                      "disabled": true,
+                      "description": "Comma-separated expansions for store prices, review summary and reviews, and referenced items. Also accepts references for refs."
+                    }
                   ]
                 },
-                "description": "Get item details by catalog item id."
+                "description": "Get item details by catalog item ID. Enable fresh to refresh the base item. Expanded prices and referenced items may use their own caches."
               },
               "response": []
             },

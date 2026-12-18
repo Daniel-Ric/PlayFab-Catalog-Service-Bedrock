@@ -12,13 +12,14 @@
 //
 // -----------------------------------------------------------------------------
 
+const {matchedData} = require("express-validator");
 const withETag = require("../../middleware/etag");
 const { dataCache } = require("../../config/cache");
 const service = require("../../services/marketplaceService");
 const cacheKey = require("../../utils/cacheKey");
 
 exports.getDetails = withETag(async (req, res) => {
-    const fresh = req.query.fresh === true;
+    const fresh = matchedData(req, {locations: ["query"]}).fresh === true;
     const load = () => service.fetchDetails(req.params.alias, req.params.itemId, req.query.expand || "", {fresh});
     if (fresh) {
         res.setHeader("Cache-Control", "no-store");

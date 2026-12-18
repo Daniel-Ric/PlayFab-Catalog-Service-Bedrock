@@ -30,8 +30,16 @@
         schema:
           type: string
       - in: query
+        name: expand
+        allowReserved: true
+        description: |
+          Comma-separated expansions. Use prices for store prices, reviews for the review summary and recent reviews, and refs or references for referenced items.
+        schema:
+          type: string
+          example: prices,reviews,refs
+      - in: query
         name: fresh
-        description: Bypass application caches and retrieve the current item with Catalog/GetItem.
+        description: Read the current item with Catalog/GetItem, bypassing the cached details. Expanded store prices and references may use their own caches.
         schema:
           type: boolean
           default: false
@@ -46,6 +54,8 @@
           application/json:
             schema:
               $ref: "#/components/schemas/Item"
+      "304":
+        description: Not modified (If-None-Match matches ETag).
       "400":
         description: Bad request
         content:

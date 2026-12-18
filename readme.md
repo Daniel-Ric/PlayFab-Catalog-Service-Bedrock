@@ -717,9 +717,9 @@ Date filters are pushed into PlayFab search where possible and can be combined w
 #### `GET /marketplace/details/:alias/:itemId?expand=prices,reviews,refs`
 
 * `prices`: fetch store prices for the item (bounded by `STORE_MAX_FOR_PRICE_ENRICH`).
-* `reviews`: include `GetItemReviewSummary` + `GetItemReviews` sample (`REVIEWS_FETCH_COUNT`).
-* `refs`: resolve `ItemReferences` to full items and return under `ResolvedReferences`.
-* `fresh=true`: bypass application caches and retrieve the current item with Catalog V2 `GetItem`.
+* `reviews` includes the review summary and a sample of recent reviews (`REVIEWS_FETCH_COUNT`).
+* `refs` or `references` resolves `ItemReferences` to full items under `ResolvedReferences`.
+* Add `&fresh=true` to read the current item with Catalog V2 `GetItem` and bypass the details cache. Store prices and referenced items can still use their own caches.
 
 Catalog V2 `SearchItems` cursor pagination is the default for new search integrations. Legacy `page`, `pageSize`, `skip`, and `limit` pagination remains compatible, but responses using it include `Deprecation: true`; migrate clients to `/marketplace/search/items/:alias` and `continuationToken`. Raw upstream items remain disabled by default. An administrator can explicitly restore the legacy `includeRaw=true` response by enabling `EXPOSE_SENSITIVE_CATALOG_FIELDS=true`; this also restricts marketplace access to admin JWTs while enabled.
 

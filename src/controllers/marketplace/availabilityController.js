@@ -13,12 +13,9 @@
 // -----------------------------------------------------------------------------
 
 const withETag = require("../../middleware/etag");
-const {dataCache} = require("../../config/cache");
-const cacheKey = require("../../utils/cacheKey");
 const service = require("../../services/availabilityService");
 
-exports.getAvailability = withETag(async (req) => {
-    const key = cacheKey(req);
-    const ttl = Math.max(1000, Number(process.env.DATA_TTL_MS || 5 * 60 * 1000));
-    return dataCache.getOrSetAsync(key, () => service.getAvailability(req.params.alias, req.params.itemId), ttl);
+exports.getAvailability = withETag(async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-cache");
+    return service.getAvailability(req.params.alias, req.params.itemId);
 });

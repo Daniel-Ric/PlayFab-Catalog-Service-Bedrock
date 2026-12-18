@@ -34,6 +34,8 @@
         allowReserved: true
         description: |
           Comma-separated expansions. Use prices for store prices, reviews for the review summary and recent reviews, and refs or references for referenced items.
+          StorePrices includes direct item references and resolved store items from the first STORE_MAX_FOR_PRICE_ENRICH stores (default 12).
+          Check availability for the active status of each store.
         schema:
           type: string
           example: prices,reviews,refs

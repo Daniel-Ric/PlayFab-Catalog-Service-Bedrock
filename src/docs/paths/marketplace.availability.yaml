@@ -16,7 +16,11 @@
     tags:
       - Marketplace
     summary: Get item availability and store matrix
-    description: Returns catalog availability, prices, subscriptions, compatibility metadata, stores, and official catalog deep links. Content URLs and keys are never returned.
+    description: |
+      Returns catalog availability, prices, subscriptions, compatibility metadata, stores, and official catalog deep links.
+      The service evaluates item and store windows on every read. The start is inclusive and the end exclusive.
+      An available item is free if its catalog price is zero or an active store lists only zero amounts for it.
+      Missing prices and tags alone cannot qualify an item as free. Content URLs and keys are excluded.
     security:
       - BearerAuth: [ ]
     parameters:
@@ -38,6 +42,18 @@
             schema:
               type: object
               additionalProperties: true
+              properties:
+                available:
+                  type: boolean
+                isFree:
+                  type: boolean
+                stores:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      active:
+                        type: boolean
       "404":
         description: Item not found
         content:

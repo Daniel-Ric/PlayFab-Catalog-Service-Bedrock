@@ -3410,6 +3410,32 @@
               "response": []
             },
             {
+              "name": "GET /marketplace/availability/:alias/:itemId",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/marketplace/availability/{{alias_prod}}/{{itemId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "marketplace",
+                    "availability",
+                    "{{alias_prod}}",
+                    "{{itemId}}"
+                  ]
+                },
+                "description": "Check the catalog availability window, prices, store offers, subscription windows, supported platforms, client versions and launch links. Availability describes the catalog entry and does not indicate player ownership."
+              },
+              "response": []
+            },
+            {
               "name": "GET /marketplace/friendly/:alias/:friendlyId",
               "event": [
                 {
@@ -4731,7 +4757,7 @@
                     }
                   ]
                 },
-                "description": "Return all active sales. Optional query: creator. Check item availability and the top-level unavailableItemIds array for unresolved references."
+                "description": "Get active sales for the configured TITLE_ID (production by default). Disable creator to include all creators. Check availability and unavailableItemIds for unresolved offers. The API returns 404 when no sales match."
               },
               "response": []
             },

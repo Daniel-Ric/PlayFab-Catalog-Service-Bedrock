@@ -284,7 +284,7 @@ Optional generator inputs are `CATALOG_BRIDGE_TOKEN_SUB`, `CATALOG_BRIDGE_TOKEN_
 | `MULTILANG_ALL`                | `true`  | Enrich via `GetItems` for all results |
 | `MULTILANG_ENRICH_BATCH`       | `100`   | Requested `GetItems` batch size; PlayFab calls are capped at 50 IDs |
 | `MULTILANG_ENRICH_CONCURRENCY` | `5`     | `GetItems` concurrency                |
-| `STORE_MAX_FOR_PRICE_ENRICH`   | `500`   | Stores consulted per item (prices)    |
+| `STORE_MAX_FOR_PRICE_ENRICH`   | `12`    | Stores consulted per item (prices)    |
 | `STORE_PRICE_TTL_MS`           | `120000` | Computed item store-price cache TTL (ms) |
 
 ### Reviews
@@ -507,7 +507,7 @@ Response:
 | GET    | `/marketplace/featured-servers`                    | Curated featured servers               |
 | GET    | `/marketplace/featured-content`                    | Featured persona items                 |
 | GET    | `/marketplace/mc-token`                           | MC token for primary title             |
-| GET    | `/marketplace/sales`                               | Aggregated sales across aliases        |
+| GET    | `/marketplace/sales`                               | Active sales for the default title     |
 | GET    | `/marketplace/sales/:alias`                        | Aggregated sales for one alias         |
 | POST   | `/marketplace/search/advanced/:alias`              | Advanced search + facets or cursor mode |
 
@@ -610,6 +610,8 @@ Items with `displayProperties/price = 0`.
 #### `GET /marketplace/availability/:alias/:itemId`
 
 Returns platform and language availability, client-version constraints, Marketplace Pass and Realms Plus windows, catalog and store prices, sale windows, and upstream catalog deep links. The response intentionally excludes binary content URLs and keys. Store membership is indexed with `DATA_TTL_MS` and processed with `STORE_CONCURRENCY`, avoiding extra Availability-specific configuration.
+
+Each read evaluates the item and store windows, including the start and excluding the end. `isFree` requires an available item with a zero catalog price or an active store with at least one valid price and only zero amounts for that item. A missing price or `tag.free` alone cannot establish that an item is free.
 
 #### `GET /marketplace/marketplace-pass/:alias`
 
@@ -716,7 +718,7 @@ Date filters are pushed into PlayFab search where possible and can be combined w
 
 #### `GET /marketplace/details/:alias/:itemId?expand=prices,reviews,refs`
 
-* `prices`: fetch store prices for the item (bounded by `STORE_MAX_FOR_PRICE_ENRICH`).
+* `prices` includes prices from direct references and resolved items in the first `STORE_MAX_FOR_PRICE_ENRICH` stores (default 12). Check the availability endpoint for active store windows.
 * `reviews` includes the review summary and a sample of recent reviews (`REVIEWS_FETCH_COUNT`).
 * `refs` or `references` resolves `ItemReferences` to full items under `ResolvedReferences`.
 * Add `&fresh=true` to read the current item with Catalog V2 `GetItem` and bypass the details cache. Store prices and referenced items can still use their own caches.
@@ -800,7 +802,7 @@ Returns the Minecraft Services authorization token for the configured primary ti
 
 #### `GET /marketplace/sales` and `/marketplace/sales/:alias`
 
-Aggregate store sales with item details. Optional `?creator=<displayName>` filters to a single creator. Each item reports `availability` as `available` or `unavailable`. The top-level `unavailableItemIds` array lists distinct IDs whose details could not be resolved.
+Without an alias, sales uses the configured default title (`TITLE_ID`). Both routes aggregate active store sales with item details and recheck store windows on each read. Optional `?creator=<displayName>` filters to a single creator. Each item reports `availability` as `available` or `unavailable`. The top-level `unavailableItemIds` array lists distinct IDs whose details could not be resolved.
 
 ```json
 {

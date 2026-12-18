@@ -16,7 +16,7 @@
     tags:
       - Marketplace
     summary: Get current sales
-    description: Returns active sales and included items. Optional filter by creator display name.
+    description: Returns active sales for the configured default title (TITLE_ID). The start is inclusive and the end exclusive. Optionally filter by creator display name.
     security:
       - BearerAuth: [ ]
     parameters:
@@ -108,7 +108,7 @@
     tags:
       - Marketplace
     summary: Get current sales for a specific title
-    description: Returns active sales and included items for the given title alias.
+    description: Returns active sales and included items for the given title alias. The start is inclusive and the end exclusive.
     security:
       - BearerAuth: [ ]
     parameters:

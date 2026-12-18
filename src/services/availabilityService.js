@@ -16,6 +16,9 @@ const {dataCache} = require("../config/cache");
 const {resolveTitle} = require("../utils/titles");
 const {getItemsByIds, getStoreItems, sendPlayFabRequest} = require("../utils/playfab");
 const {SUBSCRIPTION_DEFS, getItemSubscriptionInfo} = require("../utils/marketplaceSubscriptions");
+const {
+    catalogPrice, itemPrices, readPriceAmounts, storeReferences, isActiveWindow, resolvedStore
+} = require("../utils/catalogPrices");
 
 const OS = process.env.OS || "iOS";
 const STORE_INDEX_TTL_MS = Math.max(1000, Number(process.env.DATA_TTL_MS || 5 * 60 * 1000));
@@ -37,67 +40,16 @@ function normalizeVersion(value) {
     return value == null ? null : String(value).trim() || null;
 }
 
-function readPriceAmounts(price) {
-    const prices = Array.isArray(price?.Prices) ? price.Prices : [];
-    return prices.flatMap(entry => (entry?.Amounts || []).map(amount => ({
-        currencyId: amount?.CurrencyId || amount?.ItemId || amount?.Id || null,
-        amount: Number.isFinite(Number(amount?.Amount)) ? Number(amount.Amount) : null
-    }))).filter(amount => amount.currencyId && amount.amount !== null);
-}
-
-function itemPrices(item) {
-    const prices = [
-        ...readPriceAmounts(item?.PriceOptions),
-        ...readPriceAmounts(item?.Price)
-    ];
-    const displayPrice = item?.DisplayProperties?.price;
-    if (Number.isFinite(Number(displayPrice))) {
-        prices.unshift({currencyId: "Minecoins", amount: Number(displayPrice)});
-    }
-    const seen = new Set();
-    return prices.filter(price => {
-        const key = `${price.currencyId}:${price.amount}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-    });
-}
-
-function storeItemId(entry) {
-    return entry?.Item?.Id || entry?.Item?.id || entry?.ItemId || entry?.itemId || entry?.Id || entry?.id || null;
-}
-
-function storeReferences(store, items) {
-    if (Array.isArray(store?.ItemReferences) && store.ItemReferences.length) {
-        return store.ItemReferences.map(reference => ({
-            itemId: reference?.Id || reference?.id || null,
-            prices: readPriceAmounts(reference?.Price)
-        })).filter(reference => reference.itemId);
-    }
-    return (items || []).map(entry => ({
-        itemId: storeItemId(entry),
-        prices: readPriceAmounts(entry?.Price)
-    })).filter(reference => reference.itemId);
-}
-
-function isActiveWindow(startDate, endDate, now = Date.now()) {
-    const start = startDate ? Date.parse(startDate) : null;
-    const end = endDate ? Date.parse(endDate) : null;
-    if (Number.isFinite(start) && now < start) return false;
-    if (Number.isFinite(end) && now >= end) return false;
-    return true;
-}
-
 function projectStore(store, prices, now = Date.now()) {
     const display = store?.DisplayProperties || {};
-    const startDate = normalizeDate(display.startDate || store?.StartDate);
-    const endDate = normalizeDate(display.endDate || store?.EndDate);
+    const start = display.startDate || store?.StartDate;
+    const end = display.endDate || store?.EndDate;
     return {
         id: store?.Id || store?.id || null,
         title: pickLocale(store?.Title) || store?.Name || null,
-        startDate,
-        endDate,
-        active: isActiveWindow(startDate, endDate, now),
+        startDate: normalizeDate(start),
+        endDate: normalizeDate(end),
+        active: isActiveWindow(start, end, now),
         discountPercent: typeof display.discount === "number" ? Math.round(display.discount * 100) : null,
         prices,
         tags: Array.isArray(store?.Tags) ? store.Tags : [],
@@ -135,17 +87,19 @@ function launchLinks(item) {
 function buildAvailability(item, stores = [], now = Date.now()) {
     const display = item?.DisplayProperties || {};
     const prices = itemPrices(item);
-    const allPrices = [...prices, ...stores.flatMap(store => Array.isArray(store?.prices) ? store.prices : [])];
-    const startDate = normalizeDate(item?.StartDate || item?.CreationDate);
-    const endDate = normalizeDate(item?.EndDate || display.endDate);
-    const subscriptions = Object.keys(SUBSCRIPTION_DEFS).map(key => getItemSubscriptionInfo(item, key));
+    const start = item?.StartDate || item?.CreationDate;
+    const end = item?.EndDate || display.endDate;
+    const available = isActiveWindow(start, end, now);
+    const freeStore = stores.some(store => store.active && isActiveWindow(store.startDate, store.endDate, now)
+        && store.prices?.length && store.prices.every(price => price.currencyId && price.amount === 0));
+    const subscriptions = Object.keys(SUBSCRIPTION_DEFS).map(key => getItemSubscriptionInfo(item, key, now));
     return {
         itemId: item?.Id || item?.id || null,
         title: pickLocale(item?.Title),
-        available: isActiveWindow(startDate, endDate, now),
-        isFree: allPrices.some(price => price.amount === 0),
-        startDate,
-        endDate,
+        available,
+        isFree: available && (catalogPrice(item)?.amount === 0 || freeStore),
+        startDate: normalizeDate(start),
+        endDate: normalizeDate(end),
         platforms: Array.isArray(item?.Platforms) ? item.Platforms : [],
         languages: itemLanguages(item),
         clientVersions: {
@@ -176,13 +130,13 @@ async function buildStoreIndex(titleId) {
             const storeId = store?.Id || store?.id;
             if (!storeId) return {store, items: []};
             const data = await getStoreItems(titleId, storeId, OS);
-            return {store, items: data?.Items || data?.items || []};
+            return {store: resolvedStore(store, data?.Store), items: data?.Items || data?.items || []};
         }));
         for (const {store, items} of resolved) {
+            const {ItemReferences, ...metadata} = store;
             for (const reference of storeReferences(store, items)) {
-                const projected = projectStore(store, reference.prices);
                 const current = index.get(reference.itemId) || [];
-                current.push(projected);
+                current.push({store: metadata, prices: reference.prices});
                 index.set(reference.itemId, current);
             }
         }
@@ -206,7 +160,9 @@ async function getAvailability(alias, itemId) {
         error.status = 404;
         throw error;
     }
-    return buildAvailability(item, storeIndex.get(item.Id || item.id) || []);
+    const now = Date.now();
+    const stores = (storeIndex.get(item.Id || item.id) || []).map(({store, prices}) => projectStore(store, prices, now));
+    return buildAvailability(item, stores, now);
 }
 
 module.exports = {

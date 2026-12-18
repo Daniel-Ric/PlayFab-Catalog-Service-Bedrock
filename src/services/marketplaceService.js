@@ -27,6 +27,7 @@ const {
     getItemReviews
 } = require("../utils/playfab");
 const {resolveTitle} = require("../utils/titles");
+const {storeReferences, isActiveWindow, resolvedStore} = require("../utils/catalogPrices");
 const {loadCreators, resolveCreatorId} = require("../utils/creators");
 const {buildFilter, buildDateFilter, buildContentTypeFilter, filterItemsByDate} = require("../utils/filter");
 const {sanitizeCatalogItem} = require("../utils/catalogSanitizer");
@@ -288,7 +289,7 @@ async function fetchStoresWithItemsInternal(titleId, maxStores) {
             const r = await getStoreItems(titleId, sid, OS);
             const items = r?.Items || r?.items || [];
             logger.debug(`[PF] GetStoreItems result storeId=${sid} items=${items.length}`);
-            return {Store: s, Items: items};
+            return {Store: resolvedStore(s, r?.Store), Items: items};
         })().catch(e => {
             const status = e?.status || e?.response?.status || 0;
             const msg = e?.response?.data?.error?.message || e?.message || "unknown";
@@ -329,6 +330,15 @@ async function fetchFriendlyItems(titleId, friendlyId) {
     return {items: await getItemsByIds(titleId, [items[0].Id], OS, ENRICH_BATCH, ENRICH_CONCURRENCY), found: true};
 }
 
+async function getActiveStores(alias) {
+    const stores = await fetchStoresWithItems(alias ? resolveTitle(alias) : PROD_TITLE_ID);
+    const now = Date.now();
+    return stores.filter(({Store}) => {
+        const dp = Store.DisplayProperties || {};
+        return (Store.Id || Store.id) && isActiveWindow(dp.startDate || Store.StartDate, dp.endDate || Store.EndDate, now);
+    });
+}
+
 function toSaleHeader(entry) {
     const raw = entry?.Store || entry || {};
     const dp = raw.DisplayProperties || {};
@@ -346,11 +356,7 @@ function toSaleHeader(entry) {
         platforms: raw.Platforms || [],
         virtualCurrencyPrices: raw.VirtualCurrencyPrices || null,
         realCurrencyPrices: raw.RealCurrencyPrices || null,
-        itemRefs: Array.isArray(raw.ItemReferences) ? raw.ItemReferences.map(r => ({
-            id: r.Id, prices: (r.Price?.Prices || []).flatMap(p => (p.Amounts || []).map(a => ({
-                currencyId: a.CurrencyId, amount: a.Amount
-            })))
-        })) : []
+        itemRefs: storeReferences(raw, entry.Items).map(({itemId, prices}) => ({id: itemId, prices}))
     };
 }
 
@@ -439,24 +445,10 @@ async function enrichItemWithStorePrices(titleId, itemId) {
     const cacheKey = `store-prices:${titleId}:${OS}:${STORE_MAX_FOR_PRICE_ENRICH}:${itemId}`;
     return dataCache.getOrSetAsync(cacheKey, async () => {
         const stores = await fetchStoresWithItems(titleId, STORE_MAX_FOR_PRICE_ENRICH);
-        if (!stores.length) return [];
-        const limited = stores.slice(0, STORE_MAX_FOR_PRICE_ENRICH);
-        const prices = [];
-        for (let i = 0; i < limited.length; i += STORE_CONCURRENCY) {
-            const chunk = limited.slice(i, i + STORE_CONCURRENCY);
-            const res = await Promise.all(chunk.map(async entry => {
-                const s = entry.Store;
-                const items = entry.Items;
-                const hit = items.find(si => si?.Item?.Id === itemId || si?.ItemId === itemId);
-                if (!hit) return null;
-                const amounts = (hit?.Price?.Prices || []).flatMap(p => (p.Amounts || []).map(a => ({
-                    currencyId: a.CurrencyId, amount: a.Amount
-                })));
-                return {storeId: s.Id || s.id, storeTitle: s.Title || s.Name, amounts};
-            }));
-            for (const x of res) if (x && x.amounts && x.amounts.length) prices.push(x);
-        }
-        return prices;
+        return stores.flatMap(({Store, Items}) => {
+            const amounts = storeReferences(Store, Items, itemId).flatMap(ref => ref.prices);
+            return amounts.length ? [{storeId: Store.Id || Store.id, storeTitle: Store.Title || Store.Name, amounts}] : [];
+        });
     }, STORE_PRICE_TTL_MS);
 }
 
@@ -959,23 +951,13 @@ module.exports = {
         });
     },
 
-    async fetchSales(query = {}, alias) {
+    getActiveStores,
+
+    async fetchSales(query = {}, alias, activeStores) {
         const titleId = alias ? resolveTitle(alias) : PROD_TITLE_ID;
         logger.debug(`[Sales] start titleId=${titleId}`);
-        const storesWithItems = await fetchStoresWithItems(titleId);
-        logger.debug(`[Sales] storesWithItems=${storesWithItems.length}`);
-        if (!storesWithItems.length) return {totalItems: 0, itemsPerCreator: {}, sales: {}};
-
-        const headers = storesWithItems.map(x => {
-            const s = x.Store;
-            if (!s.ItemReferences && Array.isArray(x.Items)) {
-                s.ItemReferences = x.Items.map(i => ({
-                    Id: i?.Item?.Id || i?.ItemId, Price: i?.Price
-                })).filter(r => r.Id);
-            }
-            return toSaleHeader({Store: s});
-        }).filter(h => h.id && (!h.starts || Date.parse(h.starts) <= Date.now())
-            && (!h.expires || Date.parse(h.expires) > Date.now()));
+        const headers = (activeStores ?? await getActiveStores(alias)).map(toSaleHeader);
+        if (!headers.length) return {totalItems: 0, itemsPerCreator: {}, sales: {}};
 
         logger.debug(`[Sales] headers=${headers.length}`);
         for (const h of headers) {

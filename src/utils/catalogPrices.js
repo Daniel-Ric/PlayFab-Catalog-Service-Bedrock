@@ -33,6 +33,19 @@ function projectedPriceOptions(item) {
     return {...options, Prices: [...original, ...price.Prices]};
 }
 
+function isActiveWindow(startDate, endDate, now = Date.now()) {
+    return (!startDate || Date.parse(startDate) <= now) && (!endDate || now < Date.parse(endDate));
+}
+
+function resolvedStore(summary, details) {
+    if (!details) return summary;
+    return {
+        ...summary,
+        ...details,
+        DisplayProperties: {...summary.DisplayProperties, ...details.DisplayProperties}
+    };
+}
+
 function itemPrices(item) {
     const prices = [
         displayPrice(item),
@@ -57,4 +70,18 @@ function catalogPrice(item) {
     return options[0];
 }
 
-module.exports = {catalogPrice, itemPrices, readPriceAmounts, projectedPriceOptions};
+function storeReferences(store, items, itemId) {
+    const refs = Array.isArray(store?.ItemReferences) && store.ItemReferences.length ? store.ItemReferences : items;
+    const result = [];
+    for (const entry of Array.isArray(refs) ? refs : []) {
+        const id = entry?.Item?.Id || entry?.Item?.id || entry?.ItemId || entry?.itemId || entry?.Id || entry?.id;
+        if (!id || (itemId && id !== itemId)) continue;
+        const prices = readPriceAmounts(entry.Price);
+        result.push({itemId: id, prices: prices.length ? prices : readPriceAmounts(entry.PriceOptions)});
+    }
+    return result;
+}
+
+module.exports = {
+    catalogPrice, itemPrices, readPriceAmounts, storeReferences, projectedPriceOptions, isActiveWindow, resolvedStore
+};

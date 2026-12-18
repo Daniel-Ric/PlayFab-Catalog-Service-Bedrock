@@ -1153,13 +1153,13 @@ def verify(sig, body, secret):
 
 ## Data Model (Transformed Item)
 
-Items are normalized by `utils/playfab.transformItem()`:
+Items are normalized by `utils/playfab.transformItem()`. Image tags are preserved. Clients should accept additional image roles such as `Panorama`, `PackIcon`, `KeyArt`, `Hero` and `Banner` alongside `Thumbnail` and `Screenshot`. Unknown roles can also appear.
 
 ```ts
 type TransformedImage = {
   Id: string;
   Tag: string;
-  Type: "Thumbnail" | "Screenshot";
+  Type: string;
   Url: string;
 };
 type TransformedItem = {

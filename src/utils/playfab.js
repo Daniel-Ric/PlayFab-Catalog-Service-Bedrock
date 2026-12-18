@@ -25,6 +25,7 @@ const logger = require("../config/logger");
 const {upstreamGuard} = require("../services/playfabUpstreamGuard");
 const {retryAfterMs} = require("./retryAfter");
 const {sanitizeCatalogItem} = require("./catalogSanitizer");
+const {transformImages} = require("./catalogImages");
 
 const httpAgent = new http.Agent({
     keepAlive: true, maxSockets: Number(process.env.HTTP_MAX_SOCKETS || 512), keepAliveMsecs: 60000, scheduling: "lifo"
@@ -338,22 +339,10 @@ function buildSearchPayload({
 
 function transformItem(item) {
     const safeItem = sanitizeCatalogItem(item);
-    const thumbs = [];
-    const shots = [];
-    for (const img of (safeItem.Images || [])) {
-        const tag = img.Tag || "";
-        const transformed = {
-            Id: img.Id,
-            Tag: img.Tag,
-            Type: tag === "thumbnail" || tag === "Thumbnail" ? "Thumbnail" : "Screenshot",
-            Url: img.Url
-        };
-        if (transformed.Type === "Thumbnail") thumbs.push(transformed); else shots.push(transformed);
-    }
     return {
         ...safeItem,
         StartDate: safeItem.startDate || safeItem.StartDate || safeItem.CreationDate,
-        Images: [...thumbs, ...shots]
+        Images: transformImages(safeItem)
     };
 }
 

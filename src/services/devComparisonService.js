@@ -2,6 +2,7 @@ const path = require("node:path");
 const {createHash} = require("node:crypto");
 const {setTimeout: sleep} = require("node:timers/promises");
 const {sendPlayFabRequest} = require("../utils/playfab");
+const {thumbnailUrl} = require("../utils/catalogImages");
 const {resolveTitle} = require("../utils/titles");
 const {readJson, writeJsonAtomicAsync} = require("../utils/storage");
 const logger = require("../config/logger");
@@ -24,7 +25,7 @@ function projectItem(item) {
         contentType: item.ContentType,
         creatorName: text(props.creatorName) || null,
         description: text(item.Description?.NEUTRAL || item.Description?.neutral).slice(0, 2000),
-        thumbnail: item.Images?.find(image => /thumbnail/i.test(image.Tag || ""))?.Url || item.Images?.[0]?.Url || null,
+        thumbnail: thumbnailUrl(item),
         price: typeof props.price === "number" ? props.price : null,
         sourceNamespace: item.SourceEntity?.Id || item.SourceEntityKey?.Id || null,
         creationDate: item.CreationDate || null,

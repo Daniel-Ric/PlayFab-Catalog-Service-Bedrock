@@ -31,6 +31,7 @@ const {storeReferences, isActiveWindow, resolvedStore} = require("../utils/catal
 const {loadCreators, resolveCreatorId} = require("../utils/creators");
 const {buildFilter, buildDateFilter, buildContentTypeFilter, filterItemsByDate} = require("../utils/filter");
 const {sanitizeCatalogItem} = require("../utils/catalogSanitizer");
+const {thumbnailUrl} = require("../utils/catalogImages");
 const {SUBSCRIPTION_DEFS, subscriptionFilter} = require("../utils/marketplaceSubscriptions");
 const featuredServers = require("../config/featuredServers");
 const logger = require("../config/logger");
@@ -541,11 +542,7 @@ function summarizeItem(it) {
     const startDate = it.StartDate || it.CreationDate || it.creationDate || null;
     const price = it.DisplayProperties && typeof it.DisplayProperties.price === "number" ? it.DisplayProperties.price : null;
     const contentType = it.ContentType || it.contentType || "";
-    let thumbnail = null;
-    if (Array.isArray(it.Images) && it.Images.length) {
-        const th = it.Images.find(img => (img.Type || "").toLowerCase() === "thumbnail") || it.Images[0];
-        if (th && th.Url) thumbnail = th.Url;
-    }
+    const thumbnail = thumbnailUrl(it);
     return {id, title, creatorName, startDate, price, contentType, thumbnail};
 }
 

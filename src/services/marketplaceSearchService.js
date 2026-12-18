@@ -18,6 +18,7 @@ const {
     transformItem
 } = require("../utils/playfab");
 const {sanitizeCatalogItem} = require("../utils/catalogSanitizer");
+const {catalogImages, imageRole, thumbnailUrl} = require("../utils/catalogImages");
 const {catalogPrice} = require("../utils/catalogPrices");
 
 const OS = process.env.OS || "iOS";
@@ -111,20 +112,12 @@ function localizedValue(map, language) {
 }
 
 function normalizeImages(item) {
-    const images = Array.isArray(item?.Images) ? item.Images : Array.isArray(item?.images) ? item.images : [];
-    return images.map(img => ({
+    return catalogImages(item).map(img => ({
         id: img?.Id || img?.id || "",
         tag: img?.Tag || img?.tag || "",
-        type: img?.Type || img?.type || "",
+        type: imageRole(img),
         url: img?.Url || img?.url || ""
     })).filter(img => img.url || img.id);
-}
-
-function thumbnailFrom(images) {
-    const hit = images.find(img => String(img.type || img.tag || "").toLowerCase() === "thumbnail")
-        || images.find(img => String(img.tag || "").toLowerCase() === "thumbnail")
-        || images[0];
-    return hit?.url || null;
 }
 
 function friendlyIdFrom(item) {
@@ -172,7 +165,7 @@ function normalizeSearchItem(item, language, includeRaw = false) {
         creatorId: item?.CreatorId || item?.creatorId || (item?.CreatorEntityKey?.Type && item?.CreatorEntityKey?.Id
             ? `${item.CreatorEntityKey.Type}!${item.CreatorEntityKey.Id}` : item?.CreatorEntityKey?.Id) || null,
         creatorName: item?.DisplayProperties?.creatorName || item?.displayProperties?.creatorName || "",
-        thumbnail: thumbnailFrom(images),
+        thumbnail: thumbnailUrl(item),
         images,
         price: catalogPrice(item),
         rating: normalizeRating(item),
@@ -511,8 +504,8 @@ function auditOne(item, languages = []) {
     const issues = [];
 
     if (!images.length) issues.push("missingImages");
-    if (!images.some(img => String(img.type || img.tag || "").toLowerCase() === "thumbnail")) issues.push("missingThumbnail");
-    if (!images.some(img => String(img.type || img.tag || "").toLowerCase() === "screenshot")) issues.push("missingScreenshots");
+    if (!images.some(img => img.type === "Thumbnail" && img.url)) issues.push("missingThumbnail");
+    if (!images.some(img => img.type === "Screenshot" && img.url)) issues.push("missingScreenshots");
     if (images.some(img => img.url && !validUrl(img.url))) issues.push("invalidImageUrl");
     if (!contents.length) issues.push("missingContents");
     if (contents.some(content => content?.Url && !validUrl(content.Url))) issues.push("invalidContentUrl");

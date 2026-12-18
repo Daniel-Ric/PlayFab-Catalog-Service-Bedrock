@@ -13,6 +13,7 @@
 // -----------------------------------------------------------------------------
 
 const {sanitizeCatalogItem, sensitiveEventFieldsEnabled} = require("./catalogSanitizer");
+const {catalogImages, imageUrl, thumbnailUrl, heroUrl} = require("./catalogImages");
 const {catalogPrice} = require("./catalogPrices");
 
 function pick(v, ...rest) {
@@ -22,30 +23,6 @@ function pick(v, ...rest) {
 function pickLocale(obj) {
     if (!obj || typeof obj !== "object") return null;
     return obj["en-US"] || obj["en-GB"] || obj["NEUTRAL"] || Object.values(obj)[0] || null;
-}
-
-function getThumbnailUrl(item) {
-    const imgs = Array.isArray(item?.Images) ? item.Images : [];
-    const thumb = imgs.find(img => {
-        const t = (img.Type || img.Tag || "").toLowerCase();
-        return t === "thumbnail";
-    });
-    return thumb ? thumb.Url || null : imgs[0]?.Url || null;
-}
-
-function getHeroUrl(item) {
-    const imgs = Array.isArray(item?.Images) ? item.Images : [];
-    const hero = imgs.find(img => {
-        const t = (img.Type || img.Tag || "").toLowerCase();
-        const g = (img.Group || "").toLowerCase();
-        return t === "screenshot" || g === "screenshots" || t === "hero";
-    });
-    return hero ? hero.Url || null : getThumbnailUrl(item);
-}
-
-function getAllImageUrls(item) {
-    const imgs = Array.isArray(item?.Images) ? item.Images : [];
-    return imgs.map(i => i?.Url).filter(Boolean);
 }
 
 function getRating(item) {
@@ -96,9 +73,9 @@ function projectCatalogItem(item) {
         createdAt: normalizeDate(safeItem?.CreationDate),
         lastModifiedAt: normalizeDate(safeItem?.LastModifiedDate),
         startDate: normalizeDate(safeItem?.StartDate),
-        thumbnail: getThumbnailUrl(safeItem),
-        hero: getHeroUrl(safeItem),
-        images: getAllImageUrls(safeItem),
+        thumbnail: thumbnailUrl(safeItem),
+        hero: heroUrl(safeItem),
+        images: catalogImages(safeItem).map(imageUrl).filter(Boolean),
         rating: getRating(safeItem),
         tags: Array.isArray(safeItem?.Tags) ? safeItem.Tags : [],
         platforms: Array.isArray(safeItem?.Platforms) ? safeItem.Platforms : [],

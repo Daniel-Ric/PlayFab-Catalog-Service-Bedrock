@@ -42,6 +42,9 @@ function projectOffer(raw, registry = []) {
         const identities = packIdentities(raw);
         if (identities.length) display.packIdentity = identities;
     }
+    if (display.skinCount == null && Number.isSafeInteger(dp.skinPack?.count) && dp.skinPack.count >= 0) {
+        display.skinCount = dp.skinPack.count;
+    }
     const images = value(raw, "Images", "images") || [];
     const image = images.find(row => /thumbnail|thumbnail_0/i.test(row.Tag || row.tag || "")) || images[0];
     return {

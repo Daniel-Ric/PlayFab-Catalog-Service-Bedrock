@@ -13,6 +13,7 @@
 // -----------------------------------------------------------------------------
 
 const {sanitizeCatalogItem, sensitiveEventFieldsEnabled} = require("./catalogSanitizer");
+const {catalogPrice} = require("./catalogPrices");
 
 function pick(v, ...rest) {
     return v !== undefined && v !== null && v !== "" ? v : rest.length ? pick(rest[0], ...rest.slice(1)) : null;
@@ -45,12 +46,6 @@ function getHeroUrl(item) {
 function getAllImageUrls(item) {
     const imgs = Array.isArray(item?.Images) ? item.Images : [];
     return imgs.map(i => i?.Url).filter(Boolean);
-}
-
-function getPrice(item) {
-    const p0 = item?.Price?.Prices?.[0];
-    const a0 = p0?.Amounts?.[0];
-    return typeof a0?.Amount === "number" ? a0.Amount : null;
 }
 
 function getRating(item) {
@@ -97,7 +92,7 @@ function projectCatalogItem(item) {
         title: pickLocale(safeItem?.Title),
         description: pickLocale(safeItem?.Description),
         creatorName: safeItem?.DisplayProperties?.creatorName || null,
-        price: getPrice(safeItem),
+        price: catalogPrice(safeItem)?.amount ?? null,
         createdAt: normalizeDate(safeItem?.CreationDate),
         lastModifiedAt: normalizeDate(safeItem?.LastModifiedDate),
         startDate: normalizeDate(safeItem?.StartDate),

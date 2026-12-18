@@ -2,6 +2,7 @@
 
 const {classifyPackType, packIdentities, packKind} = require('./packType');
 const crypto = require("node:crypto");
+const {catalogPrice, projectedPriceOptions} = require("../utils/catalogPrices");
 const nameKey = name => String(name || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const value = (item, upper, lower) => item?.[upper] ?? item?.[lower];
 const titleOf = item => String(item.Title?.NEUTRAL || item.Title?.neutral || item.Title?.['en-US'] || Object.values(item.Title || {})[0] || '');
@@ -53,7 +54,8 @@ function projectOffer(raw, registry = []) {
         CreationDate: value(raw, "CreationDate", "creationDate") || null,
         StartDate: value(raw, "StartDate", "startDate") || null,
         LastModifiedDate: value(raw, "LastModifiedDate", "lastModifiedDate") || null,
-        Rating: value(raw, "Rating", "rating") || {}, PriceOptions: value(raw, "PriceOptions", "priceOptions") || null,
+        Rating: value(raw, "Rating", "rating") || {},
+        PriceOptions: projectedPriceOptions(raw),
         DisplayProperties: display,
         creatorId, creatorAliases: [...new Set([creatorName, registered?.creatorName, registered?.displayName, ...(registered?.aliases || [])].filter(Boolean))],
         scope, category, availability: "observed", archived: false
@@ -61,8 +63,7 @@ function projectOffer(raw, registry = []) {
 }
 
 function price(item) {
-    const amount = item.PriceOptions?.Prices?.[0]?.Amounts?.[0]?.Amount ?? item.DisplayProperties?.price;
-    return amount == null ? null : Number(amount);
+    return catalogPrice(item)?.amount ?? null;
 }
 
 class CatalogOfferIndex {

@@ -889,7 +889,7 @@ The following filters are pushed directly to PlayFab OData in `Catalog/Search`:
 * `contentType`, `contentTypes`
 * `contentKinds` (`skinpack`, `world`, `persona`, `addon`, `resourcepack`, `mashup`, `server`)
 * `creationDate`, `lastModifiedDate`, `startDate`
-* `priceAmounts.min/max` (via `DisplayProperties/price`)
+* `priceAmounts.min/max` via `DisplayProperties/price` when no `currencyId` is specified
 * `ratingMin` (via `rating/average`)
 * `creatorName`
 * `purchasable`
@@ -899,7 +899,7 @@ The following filters are additionally evaluated in the API layer (when PlayFab 
 * `keywords`
 * `offerId`
 * `packIdentityType`
-* `priceAmounts`, including optional `currencyId` checks via `Price/PriceOptions`.
+* `priceAmounts` checks inclusive price bounds. With a `currencyId`, only matching prices qualify. Without one, the catalog display price takes precedence over other options for filtering, sorting and facets.
 
 **Sorting**
 

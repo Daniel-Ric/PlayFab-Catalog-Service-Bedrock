@@ -18,6 +18,7 @@ const {
     transformItem
 } = require("../utils/playfab");
 const {sanitizeCatalogItem} = require("../utils/catalogSanitizer");
+const {catalogPrice} = require("../utils/catalogPrices");
 
 const OS = process.env.OS || "iOS";
 const MAX_SEARCH_COUNT = 50;
@@ -140,26 +141,6 @@ function normalizeAlternateIds(ids) {
     })).filter(entry => entry.type && entry.value);
 }
 
-function firstPrice(item) {
-    const dp = item?.DisplayProperties || item?.displayProperties || {};
-    if (typeof dp.price === "number") return {amount: dp.price, currencyId: "Minecoins"};
-    const priceNodes = [];
-    if (Array.isArray(item?.PriceOptions?.Prices)) priceNodes.push(...item.PriceOptions.Prices);
-    if (Array.isArray(item?.Price?.Prices)) priceNodes.push(...item.Price.Prices);
-    for (const price of priceNodes) {
-        const amounts = Array.isArray(price?.Amounts) ? price.Amounts : [];
-        for (const amount of amounts) {
-            const value = Number(amount?.Amount);
-            if (!Number.isFinite(value)) continue;
-            return {
-                amount: value,
-                currencyId: amount?.CurrencyId || amount?.ItemId || amount?.Id || null
-            };
-        }
-    }
-    return null;
-}
-
 function normalizeRating(item) {
     const rating = item?.Rating || item?.rating || {};
     const average = Number(rating.Average ?? rating.average ?? rating.AverageRating ?? rating.averageRating);
@@ -193,7 +174,7 @@ function normalizeSearchItem(item, language, includeRaw = false) {
         creatorName: item?.DisplayProperties?.creatorName || item?.displayProperties?.creatorName || "",
         thumbnail: thumbnailFrom(images),
         images,
-        price: firstPrice(item),
+        price: catalogPrice(item),
         rating: normalizeRating(item),
         contentType: item?.ContentType || item?.contentType || "",
         tags: Array.isArray(item?.Tags) ? item.Tags : Array.isArray(item?.tags) ? item.tags : [],

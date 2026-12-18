@@ -534,6 +534,7 @@ components:
                   format: date-time
             priceAmounts:
               type: object
+              description: Inclusive catalog price range. Without currencyId the display price takes precedence. With currencyId only prices matching that currency are considered.
               additionalProperties: false
               properties:
                 min:

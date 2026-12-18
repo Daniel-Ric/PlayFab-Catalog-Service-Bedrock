@@ -13,6 +13,7 @@
 // -----------------------------------------------------------------------------
 
 const {classifyPackType, packIdentities} = require('./packType');
+const {catalogPrice, itemPrices} = require("../utils/catalogPrices");
 const {resolveTitle} = require("../utils/titles");
 const {fetchCatalogSearchItems, sendPlayFabRequest, transformItem} = require("../utils/playfab");
 const {buildContentTypeFilter} = require("../utils/filter");
@@ -353,8 +354,10 @@ function buildPlayFabFilter(filters) {
 
     const priceMin = toFiniteNumber(filters?.priceAmounts?.min);
     const priceMax = toFiniteNumber(filters?.priceAmounts?.max);
-    if (priceMin !== null) clauses.push(`DisplayProperties/price ge ${Math.max(0, priceMin)}`);
-    if (priceMax !== null) clauses.push(`DisplayProperties/price le ${Math.max(0, priceMax)}`);
+    if (typeof filters.priceAmounts?.currencyId !== "string" || !filters.priceAmounts.currencyId.trim()) {
+        if (priceMin !== null) clauses.push(`DisplayProperties/price ge ${Math.max(0, priceMin)}`);
+        if (priceMax !== null) clauses.push(`DisplayProperties/price le ${Math.max(0, priceMax)}`);
+    }
 
     const ratingMin = toFiniteNumber(filters.ratingMin);
     if (ratingMin !== null) clauses.push(`rating/average ge ${Math.max(0, ratingMin)}`);
@@ -374,31 +377,6 @@ function extractKeywordValues(item) {
         }
     }
     return out;
-}
-
-function extractPriceAmounts(item, currencyId) {
-    const amountValues = [];
-    const priceNodes = [];
-    if (Array.isArray(item?.Price?.Prices)) priceNodes.push(...item.Price.Prices);
-    if (Array.isArray(item?.PriceOptions?.Prices)) priceNodes.push(...item.PriceOptions.Prices);
-
-    for (const node of priceNodes) {
-        const amounts = Array.isArray(node?.Amounts) ? node.Amounts : [];
-        for (const amountEntry of amounts) {
-            const cid = amountEntry?.CurrencyId || amountEntry?.Id || amountEntry?.ItemId;
-            const amount = toFiniteNumber(amountEntry?.Amount);
-            if (amount === null) continue;
-            if (currencyId && cid !== currencyId) continue;
-            amountValues.push(amount);
-        }
-    }
-
-    if (!amountValues.length) {
-        const fallback = toFiniteNumber(item?.DisplayProperties?.price);
-        if (fallback !== null) amountValues.push(fallback);
-    }
-
-    return amountValues;
 }
 
 function applyApiLayerFilters(items, filters) {
@@ -454,11 +432,10 @@ function applyApiLayerFilters(items, filters) {
             if (itemPurchasable !== purchasable) return false;
         }
 
-        if (priceMin !== null || priceMax !== null) {
-            const amounts = extractPriceAmounts(item, currencyId || null);
-            if (!amounts.length) return false;
-            const inRange = amounts.some(v => (priceMin === null || v >= priceMin) && (priceMax === null || v <= priceMax));
-            if (!inRange) return false;
+        if (currencyId || priceMin !== null || priceMax !== null) {
+            const prices = currencyId ? itemPrices(item).filter(p => p.currencyId === currencyId) : [catalogPrice(item)];
+            if (!prices.some(p => p && (priceMin === null || p.amount >= priceMin)
+                && (priceMax === null || p.amount <= priceMax))) return false;
         }
 
         return true;
@@ -490,11 +467,7 @@ function parseSort(sort) {
         creationdate: it => Date.parse(it?.CreationDate || 0) || 0,
         lastmodifieddate: it => Date.parse(it?.LastModifiedDate || 0) || 0,
         startdate: it => Date.parse(it?.StartDate || 0) || 0,
-        priceamount: it => {
-            const amounts = extractPriceAmounts(it, null);
-            if (!amounts.length) return Number.POSITIVE_INFINITY;
-            return Math.min(...amounts);
-        },
+        priceamount: it => catalogPrice(it)?.amount ?? Number.POSITIVE_INFINITY,
         creatorname: it => String(it?.DisplayProperties?.creatorName || ""),
         purchasable: it => (it?.DisplayProperties?.purchasable ? 1 : 0),
         packidentitytype: it => classifyPackType(it)
@@ -596,7 +569,7 @@ function buildFacets(all) {
         creators.set(cn, (creators.get(cn) || 0) + 1);
         const ct = it.ContentType || it.contentType || "";
         if (ct) typeMap.set(ct, (typeMap.get(ct) || 0) + 1);
-        const price = it.DisplayProperties && typeof it.DisplayProperties.price === "number" ? it.DisplayProperties.price : null;
+        const price = catalogPrice(it)?.amount ?? null;
         if (typeof price === "number") {
             let bucket = `${prices[0]}-${prices[1]}`;
             for (let i = 0; i < prices.length - 1; i++) {

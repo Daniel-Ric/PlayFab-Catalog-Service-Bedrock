@@ -585,9 +585,11 @@ function inc(map, key, delta = 1) {
     map.set(key, (map.get(key) || 0) + delta);
 }
 
-function starFromAvg(avg) {
-    if (typeof avg !== "number" || Number.isNaN(avg)) return null;
-    return Math.max(1, Math.min(5, Math.round(avg)));
+function ratingStarCounts(rating, total) {
+    if (!total) return [];
+    const counts = [1, 2, 3, 4, 5].map(stars => [stars, rating[`Count${stars}Star`]]);
+    if (counts.some(([, count]) => !Number.isSafeInteger(count) || count < 0)) return [];
+    return counts.reduce((sum, [, count]) => sum + count, 0) === total ? counts : [];
 }
 
 function bucketForPrice(p) {
@@ -1069,6 +1071,7 @@ module.exports = {
 
         let totalRatingCount = 0;
         let sumAvgRatings = 0;
+        let ratedItems = 0;
 
         let purchTrue = 0;
         let purchFalse = 0;
@@ -1116,15 +1119,15 @@ module.exports = {
             realEURTotal += real.EUR || 0;
 
             const r = it.Rating || {};
-            const avg = (typeof r.Average === "number") ? r.Average : null;
-            const cnt = (typeof r.TotalCount === "number") ? r.TotalCount : (typeof r.Count === "number" ? r.Count : 0);
+            const reportedCount = r.TotalCount ?? r.Count;
+            const cnt = Number.isSafeInteger(reportedCount) && reportedCount > 0 ? reportedCount : 0;
             totalRatingCount += cnt;
-            if (avg !== null) sumAvgRatings += avg;
-
-            const rounded = starFromAvg(avg);
-            if (rounded && cnt > 0) {
-                ratingsDistributionGlobal.set(rounded, (ratingsDistributionGlobal.get(rounded) || 0) + cnt);
+            if (cnt && Number.isFinite(r.Average) && r.Average >= 1 && r.Average <= 5) {
+                sumAvgRatings += r.Average;
+                ratedItems++;
             }
+            const starCounts = ratingStarCounts(r, cnt);
+            for (const [stars, count] of starCounts) inc(ratingsDistributionGlobal, stars, count);
 
             const dRaw = it.StartDate || it.CreationDate || null;
             const d = dRaw ? new Date(dRaw) : null;
@@ -1142,14 +1145,11 @@ module.exports = {
                 inc(itemsPerYearMonth.get(year), month, 1);
 
                 if (!ratingsPerYear.has(year)) ratingsPerYear.set(year, new Map([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]));
-                if (rounded && cnt > 0) {
-                    ratingsPerYear.get(year).set(rounded, (ratingsPerYear.get(year).get(rounded) || 0) + cnt);
-                }
                 if (!ratingsPerYearMonth.has(year)) ratingsPerYearMonth.set(year, new Map());
                 if (!ratingsPerYearMonth.get(year).has(month)) ratingsPerYearMonth.get(year).set(month, new Map([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]));
-                if (rounded && cnt > 0) {
-                    const mm = ratingsPerYearMonth.get(year).get(month);
-                    mm.set(rounded, (mm.get(rounded) || 0) + cnt);
+                for (const [stars, count] of starCounts) {
+                    inc(ratingsPerYear.get(year), stars, count);
+                    inc(ratingsPerYearMonth.get(year).get(month), stars, count);
                 }
 
                 const purch = isPurchasable(it);
@@ -1225,7 +1225,7 @@ module.exports = {
             lastItem: lastItemFull || null,
             totalValue: totalValue || 0,
             highestPrice: highestPrice ?? 0,
-            avgRating: totalItems ? Math.round(sumAvgRatings / totalItems) : 0,
+            avgRating: ratedItems ? Math.round(sumAvgRatings / ratedItems) : 0,
             realMoneyValue: {USD: realUSDTotal, EUR: realEURTotal},
             itemsPerYear: objFromMap(itemsPerYear),
             itemsPerYearMonthly: objNestedMap(itemsPerYearMonth),

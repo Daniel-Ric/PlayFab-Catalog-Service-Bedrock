@@ -4293,7 +4293,7 @@
                     }
                   ]
                 },
-                "description": "Return statistics for a creator with optional limits and time window."
+                "description": "Get creator statistics. Star counts include only complete, consistent vote breakdowns. The total vote count may be higher. Year and month group votes by the item release date in UTC. The months parameter controls the recent release window."
               },
               "response": []
             }

@@ -60,7 +60,7 @@
         content:
           application/json:
             schema:
-              type: object
+              $ref: "#/components/schemas/CreatorStats"
       "400":
         description: Bad request
         content:

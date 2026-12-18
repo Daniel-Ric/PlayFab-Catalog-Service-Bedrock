@@ -1,5 +1,56 @@
 # Changelog
 
+## 19.0.0 (2026-12-18)
+
+### Breaking changes
+
+- Unify pack classification across search and browse (catalog) — Content kind filters and pack sorting now use classified pack types. Update integrations that rely on tag-only matching or previous result ordering.
+- Prioritize display prices in catalog filters and sorting (pricing) — Price filters, sorting and facets now prioritize display prices and enforce explicit currency matching. Review price-dependent queries and restart affected pagination.
+- Preserve image roles and correct artwork selection (media) — Image.Type now accepts additional catalog image roles. Update clients to handle arbitrary image types beyond Thumbnail and Screenshot.
+- Declare bearer authentication for the Minecraft token endpoint (api) — The OpenAPI contract now requires bearer authentication for /marketplace/mc-token. Configure generated clients to send the API bearer token.
+
+### Fixes
+
+- Preserve nested skin counts in indexed offers (catalog)
+- Register the authenticated creator pages route (marketplace)
+- Honor fresh requests and accept detail expansions (marketplace)
+- Resolve store prices and exclude inactive discounts (marketplace)
+- Calculate rating distributions from actual star counts (stats)
+- Prevent false subscription updates after image normalization (watcher)
+
+### Documentation
+
+- Document index routes and complete Postman coverage (catalog)
+
+### API changes
+
+| Method | Endpoint | Change |
+| --- | --- | --- |
+| `GET` | `/marketplace/browse` | Changed optional query:scope, Added optional query:archived, Added optional query:packType, Added optional query:contentTypes, Added optional query:creatorId, Added optional query:tag, Added optional query:tagsAll, Added optional query:platform, Added optional query:free, Added optional query:purchasable, Added optional query:minPrice, Added optional query:maxPrice, Added optional query:minRating, Added optional query:maxRating, Added optional query:minRatingCount, Added optional query:startDateFrom, Added optional query:startDateTo, Added optional query:creationDateFrom, Added optional query:creationDateTo, Added optional query:lastModifiedDateFrom, Added optional query:lastModifiedDateTo, Added optional query:sort, Added optional query:dir |
+| `GET` | `/marketplace/home` | Added optional query:creator, Response schema changed |
+| `GET` | `/marketplace/resolve/friendly/{alias}/{friendlyId}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/resolve/{alias}/{itemId}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/all/{alias}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/availability/{alias}/{itemId}` | Response schema changed |
+| `GET` | `/marketplace/compare/{creatorName}` | Response schema changed |
+| `GET` | `/marketplace/creator-pages/{alias}` | Response schema changed |
+| `GET` | `/marketplace/details/{alias}/{itemId}` | **Breaking** · Added optional query:expand, Response schema changed |
+| `GET` | `/marketplace/free/{alias}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/friendly/{alias}/{friendlyId}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/latest/{alias}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/mc-token` | **Breaking** · Authentication changed |
+| `GET` | `/marketplace/popular/{alias}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/recommendations/{itemId}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/sales` | Response schema changed |
+| `GET` | `/marketplace/sales/{alias}` | Response schema changed |
+| `GET` | `/marketplace/search/{alias}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/{creatorName}/stats` | Response schema changed |
+| `GET` | `/marketplace/marketplace-pass/{alias}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/realms-plus/{alias}` | **Breaking** · Response schema changed |
+| `GET` | `/marketplace/tag/{alias}/{tag}` | **Breaking** · Response schema changed |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v18.0.3...v19.0.0) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.0.0/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.0.0/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 18.0.3 (2026-12-18)
 
 ### Dependencies

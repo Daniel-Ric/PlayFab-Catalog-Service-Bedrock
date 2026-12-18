@@ -4872,7 +4872,14 @@
               ],
               "request": {
                 "auth": {
-                  "type": "noauth"
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{token}}",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "method": "GET",
                 "header": [
@@ -4891,7 +4898,7 @@
                     "mc-token"
                   ]
                 },
-                "description": "Return the Minecraft Services authorization token for the configured primary title. This endpoint is intentionally unauthenticated in the API."
+                "description": "Use the API Bearer token from POST /login to request a Minecraft Services authorization token for the configured primary title. Admin access is required when EXPOSE_SENSITIVE_CATALOG_FIELDS=true."
               },
               "response": []
             }

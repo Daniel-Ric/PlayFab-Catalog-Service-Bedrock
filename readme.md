@@ -392,7 +392,7 @@ Cache  ◄─────────────────────── 
 
 ## Security Model
 
-* **Auth**: All routes require `Authorization: Bearer <jwt>` *except* `/login`, `/openapi.json`, `/docs` (when enabled), and, by default, `GET /marketplace/mc-token`. The token route also becomes admin-only when `EXPOSE_SENSITIVE_CATALOG_FIELDS=true`.
+* **Auth** — Use `Authorization: Bearer <jwt>` for protected endpoints, including `GET /marketplace/mc-token`. The public endpoints include `/login`, `/openapi.json`, `/docs` (when enabled).
 * **Roles**: `role=admin` is required for:
 
   * `GET /session/:alias`
@@ -423,7 +423,7 @@ Response:
 The token encodes `{ role: "admin" }` for admin credentials. Use it via `Authorization: Bearer <jwt>`.
 
 **GET `/marketplace/mc-token`**
-Returns a Minecraft Services token for the configured primary title (`FEATURED_PRIMARY_ALIAS` → `DEFAULT_ALIAS` → `TITLE_ID`). !!!No Auth Token required!!!.
+Returns a Minecraft Services token for the configured primary title (`FEATURED_PRIMARY_ALIAS` → `DEFAULT_ALIAS` → `TITLE_ID`). Requires a Bearer token.
 
 Response:
 

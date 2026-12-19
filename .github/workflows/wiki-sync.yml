@@ -15,7 +15,11 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/scripts/generate-wiki.js"
+      - ".github/scripts/wiki/**"
+      - ".github/scripts/release/**"
+      - ".github/workflows/ci.yml"
       - ".github/workflows/wiki-sync.yml"
+      - "PlayFab Service - VMC.postman_collection.json"
   workflow_dispatch:
 
 permissions:
@@ -33,6 +37,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v7
@@ -42,9 +48,6 @@ jobs:
 
       - name: Install from lockfile
         run: npm ci --no-audit --no-fund --loglevel=error
-
-      - name: Generate wiki pages
-        run: npm run wiki:generate
 
       - name: Clone wiki repository
         env:
@@ -57,10 +60,12 @@ jobs:
           fi
           test -d wiki-repo/.git
 
+      - name: Generate and verify managed wiki pages
+        run: npm run wiki:generate -- --sync
+
       - name: Publish generated wiki
         shell: bash
         run: |
-          rsync -a --delete --exclude='.git/' build/wiki/ wiki-repo/
           test -d wiki-repo/.git
           test "$(git -C wiki-repo rev-parse --is-inside-work-tree)" = "true"
           git -C wiki-repo config user.name "github-actions[bot]"

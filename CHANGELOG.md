@@ -1,5 +1,26 @@
 # Changelog
 
+## 19.0.2 (2026-12-23)
+
+### Documentation
+
+- Generate task guides and linked API and schema references (wiki)
+
+### Build and maintenance
+
+- Check generated links and preserve custom pages during sync (wiki)
+
+### Dependencies
+
+| Package | Previous | Updated |
+| --- | --- | --- |
+| `express-openapi-validator` | `5.6.2` | `5.8.1` |
+| `inquirer` | `15.0.0` | `16.0.1` |
+| `js-yaml` | `5.6.0` | `5.6.1` |
+| `lru-cache` | `11.6.0` | `11.6.3` |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v19.0.1...v19.0.2) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.0.2/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.0.2/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 19.0.1 (2026-12-18)
 
 ### Build and maintenance

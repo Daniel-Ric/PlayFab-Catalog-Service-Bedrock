@@ -14,7 +14,7 @@ function text(value) {
 
 function table(headers, rows) {
     const line = cells => "| " + cells.map(cell => String(cell).trim()
-        .replace(/\|/g, "\\|").replace(/\r?\n+/g, " ")).join(" | ") + " |";
+        .replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n+/g, " ")).join(" | ") + " |";
     return [headers, headers.map(() => "---"), ...rows].map(line).join("\n");
 }
 

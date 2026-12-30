@@ -67,6 +67,32 @@ function price(item) {
     return catalogPrice(item)?.amount ?? null;
 }
 
+function datePosition(dates, bound, inclusive) {
+    let lo = 0, hi = dates.length;
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (dates[mid] < bound || (inclusive && dates[mid] === bound)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+function orderOffers(matches, {sort, dir}) {
+    const direction = dir === 'asc' ? 1 : -1;
+    const rank = sort === 'title' ? titleOf : sort === 'price' ? price
+        : sort === 'popular' ? item => Number(item.Rating?.TotalCount || 0)
+        : sort === 'rating' ? item => Number(item.Rating?.Average || 0)
+        : sort === 'trending' ? item => Number(item.ratingGrowth || 0)
+        : item => Date.parse(sort === 'created' ? item.CreationDate : sort === 'modified'
+            ? item.LastModifiedDate : item.StartDate || item.CreationDate) || 0;
+    const compare = sort === 'title' ? (a, b) => direction * a.localeCompare(b, 'en')
+        : sort === 'price' ? (a, b) => a === null ? (b === null ? 0 : 1) : b === null ? -1 : direction * (a - b)
+        : (a, b) => direction * (a - b);
+    return matches.map(item => ({item, value: rank(item)}))
+        .sort((a, b) => compare(a.value, b.value) || (a.item.Id < b.item.Id ? -1 : a.item.Id > b.item.Id ? 1 : 0))
+        .map(entry => entry.item);
+}
+
 class CatalogOfferIndex {
     constructor(snapshot, {staleMs = 26 * 3600000, now = Date.now} = {}) {
         this.snapshot = snapshot;
@@ -93,6 +119,17 @@ class CatalogOfferIndex {
             reason: !this.snapshot ? "initial_import_pending" : this.readFailed ? "snapshot_read_failed" : null, snapshotId: this.snapshot?.id || null,
             updatedAt: this.snapshot?.updatedAt || null, asOf: this.snapshot?.horizon || null,
             totalIsExact: Boolean(this.snapshot)};
+    }
+    orderKey(query) {
+        const key = {...query, limit: undefined};
+        if (query.scope === 'marketplace' && !query.archived && query.sort === 'popular'
+            && query.startDateFrom !== null && query.startDateTo !== null) {
+            this.releaseDates ??= this.items.filter(item => item.scope === 'marketplace' && !item.archived)
+                .map(item => Date.parse(item.StartDate || item.CreationDate)).filter(Number.isFinite).sort((a, b) => a - b);
+            key.startDateFrom = datePosition(this.releaseDates, query.startDateFrom, false);
+            key.startDateTo = datePosition(this.releaseDates, query.startDateTo, true);
+        }
+        return JSON.stringify(key);
     }
     query(input = {}) {
         const limit = Number(input.limit ?? 24);
@@ -122,8 +159,7 @@ class CatalogOfferIndex {
             || query.q.length > 200 || query.creator.length > 200 || String(input.cursor || '').length > 8192) {
             throw Object.assign(new Error("Invalid catalog scope or sort"), {status: 400});
         }
-        const key = JSON.stringify(query);
-        const hash = crypto.createHash("sha256").update(key).digest("hex");
+        const hash = crypto.createHash("sha256").update(JSON.stringify(query)).digest("hex");
         let offset = 0;
         if (input.cursor) {
             let cursor;
@@ -134,16 +170,21 @@ class CatalogOfferIndex {
             if (cursor.snapshot !== this.snapshot?.id) throw Object.assign(new Error("Catalog snapshot changed; restart pagination"), {status: 409});
             offset = cursor.offset;
         }
+        const key = this.orderKey(query);
         let matches = this.cache.get(key);
         if (!matches) {
             const creatorIds = query.creator ? this.creators.get(query.creator) || new Set() : null;
+            const contentTypes = query.contentTypes ? query.contentTypes.split(',') : null;
+            const tags = query.tagsAll ? query.tagsAll.split(',') : null;
+            const dates = ['startDate', 'creationDate', 'lastModifiedDate']
+                .filter(field => query[field + 'From'] !== null || query[field + 'To'] !== null);
             matches = this.items.filter(item => item.archived === query.archived
                 && (query.scope === "all" || item.scope === query.scope || (query.scope === 'offers' && ['marketplace', 'persona', 'server'].includes(item.scope)))
                 && (!query.category || item.category === query.category)
                 && (!query.pieceType || String(item.DisplayProperties?.pieceType || '').toLowerCase() === query.pieceType)
                 && !query.excludePieceTypes.includes(String(item.DisplayProperties?.pieceType || '').toLowerCase())
-                && (!query.contentTypes || query.contentTypes.split(',').includes(item.ContentType))
-                && (!query.tagsAll || query.tagsAll.split(',').every(tag => item.Tags.includes(tag)))
+                && (!contentTypes || contentTypes.includes(item.ContentType))
+                && (!tags || tags.every(tag => item.Tags.includes(tag)))
                 && (!creatorIds || creatorIds.has(item.Id))
                 && (!query.creatorId || item.creatorId === query.creatorId)
                 && (!query.free || price(item) === 0)
@@ -155,21 +196,13 @@ class CatalogOfferIndex {
                 && (query.minRating === null || Number(item.Rating?.Average || 0) >= query.minRating)
                 && (query.maxRating === null || Number(item.Rating?.Average || 0) <= query.maxRating)
                 && (query.minRatingCount === null || Number(item.Rating?.TotalCount || 0) >= query.minRatingCount)
-                && ['startDate', 'creationDate', 'lastModifiedDate'].every(field => {
-                    if (query[`${field}From`] === null && query[`${field}To`] === null) return true;
+                && dates.every(field => {
                     const date = Date.parse(item[field[0].toUpperCase() + field.slice(1)] || (field === 'startDate' ? item.CreationDate : ''));
                     return (query[`${field}From`] === null || date >= query[`${field}From`]) && (query[`${field}To`] === null || date <= query[`${field}To`]);
                 })
                 && (!query.packType || packIdentities(item).some(pack => (pack.type || pack.Type) === query.packType))
                 && (!query.q || `${Object.values(item.Title).join(" ")} ${item.creatorAliases.join(" ")} ${item.Tags.join(" ")}`.toLowerCase().includes(query.q)));
-            const rank = item => query.sort === "popular" ? Number(item.Rating?.TotalCount || 0)
-                : query.sort === 'rating' ? Number(item.Rating?.Average || 0)
-                : query.sort === "trending" ? Number(item.ratingGrowth || 0)
-                : Date.parse(query.sort === 'created' ? item.CreationDate : query.sort === 'modified' ? item.LastModifiedDate : item.StartDate || item.CreationDate) || 0;
-            const direction = query.dir === 'asc' ? 1 : -1;
-            matches.sort((a, b) => (query.sort === "title" ? direction * titleOf(a).localeCompare(titleOf(b), 'en')
-                : query.sort === "price" ? (price(a) === null ? (price(b) === null ? 0 : 1) : price(b) === null ? -1 : direction * (price(a) - price(b)))
-                    : direction * (rank(a) - rank(b))) || (a.Id < b.Id ? -1 : a.Id > b.Id ? 1 : 0));
+            matches = orderOffers(matches, query);
             if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value);
             this.cache.set(key, matches);
         }
@@ -181,12 +214,14 @@ class CatalogOfferIndex {
             coverage: {...this.coverage(), total: this.snapshot ? matches.length : null}};
     }
     stats() {
+        if (this.counts) return {scopes: {...this.counts.scopes}, categories: {...this.counts.categories}, coverage: this.coverage()};
         const scopes = {}, categories = {};
         for (const item of this.items) {
             const scope = item.archived ? "archive" : item.scope;
             scopes[scope] = (scopes[scope] || 0) + 1;
             if (!item.archived) categories[item.category] = (categories[item.category] || 0) + 1;
         }
+        this.counts = {scopes: {...scopes}, categories: {...categories}};
         return {scopes, categories, coverage: this.coverage()};
     }
     home(input = {}) {

@@ -111,6 +111,20 @@ test('durable restart resumes and failed refresh retains the old complete snapsh
     } finally { fs.rmSync(directory, {recursive: true, force: true}); }
 });
 
+test('browse preserves subscription dates after reloading the catalog snapshot', async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-subscriptions-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    const dates = {
+        csbStartDate: '2025-05-06T17:00:00Z', csbEndDate: '2027-05-04T17:00:00Z',
+        realmsPlusStartDate: '2025-06-03T17:00:00Z', realmsPlusEndDate: '2027-06-01T17:00:00Z'
+    };
+    const offer = row('pass', {Tags: ['skinpack', 'csb', 'realms_plus'], DisplayProperties: dates});
+    const options = {directory, fetchPage: upstream([offer])};
+    await new CatalogIndexStore(options).sync();
+    const [item] = new CatalogIndexStore(options).query({}).items;
+    assert.deepEqual(item.DisplayProperties, dates);
+});
+
 test('home is bounded and limits one creator per block', () => {
     const index = new CatalogOfferIndex({id: 'home', updatedAt: new Date().toISOString(), items: Array.from({length: 300}, (_, i) => projectOffer(row(i)))});
     for (const block of Object.values(index.home().blocks)) assert.ok(block.length <= 3);

@@ -38,7 +38,8 @@ function projectOffer(raw, registry = []) {
         ? catalogCategory(classifyPackType(raw)) : "raw";
     const display = Object.fromEntries(["creatorName", "offerId", "purchasable", "price", "originalPrice",
         "packIdentity", "packIdentityType", "platforms", "skinCount", "pieceType", "videoUrl", "premium", "thumbnail",
-        "lastUpdated", "minClientVersion", "maxClientVersion", "totalContentFileSize", "rarity"]
+        "lastUpdated", "minClientVersion", "maxClientVersion", "totalContentFileSize", "rarity",
+        "csbStartDate", "csbEndDate", "realmsPlusStartDate", "realmsPlusEndDate"]
         .filter(key => dp[key] !== undefined).map(key => [key, dp[key]]));
     if (display.packIdentity == null) {
         const identities = packIdentities(raw);

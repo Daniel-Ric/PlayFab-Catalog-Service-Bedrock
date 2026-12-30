@@ -1,5 +1,36 @@
 # Changelog
 
+## 19.1.0 (2026-12-30)
+
+### Fixes
+
+- Preserve subscription dates in indexed offers (catalog)
+- Reject invalid search pages and repeated cursors (catalog)
+- Prevent error caching and forward retry delays (api)
+- Validate scan fragments and retain verified snapshots (catalog)
+
+### Performance
+
+- Avoid rebuilding snapshots for empty incremental scans (catalog)
+- Reuse unchanged offers across snapshot generations (catalog)
+- Reuse sorted offers and cached snapshot statistics (catalog)
+- Move index processing to a dedicated worker (catalog)
+
+### Build and maintenance
+
+- Potential fix for code scanning alert no. 93: Incomplete string escaping or encoding
+
+### API changes
+
+| Method | Endpoint | Change |
+| --- | --- | --- |
+| `GET` | `/marketplace/browse` | Response schema changed |
+| `GET` | `/marketplace/home` | Response schema changed |
+| `GET` | `/marketplace/index-stats` | Response schema changed |
+| `GET` | `/marketplace/coverage` | Response schema changed |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v19.0.2...v19.1.0) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.1.0/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.1.0/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 19.0.2 (2026-12-23)
 
 ### Documentation

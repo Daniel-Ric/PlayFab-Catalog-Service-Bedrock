@@ -1036,7 +1036,7 @@
                     "coverage"
                   ]
                 },
-                "description": "Check snapshot freshness and import progress. During the first import, status can be partial and snapshotId can be null."
+                "description": "Check snapshot freshness and import progress. During the first import, status can be partial and snapshotId can be null. A reader retaining its last good snapshot after a failed refresh reports stale with reason snapshot_read_failed."
               },
               "response": []
             }

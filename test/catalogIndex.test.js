@@ -111,6 +111,36 @@ test('durable restart resumes and failed refresh retains the old complete snapsh
     } finally { fs.rmSync(directory, {recursive: true, force: true}); }
 });
 
+for (const damage of ['missing', 'empty', 'malformed', 'substituted']) {
+    test(`${damage} scan fragment cannot archive valid offers and the next import can recover`, async t => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-fragment-'));
+        t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+        const rows = [row('one'), row('two')];
+        const options = {directory, fetchPage: upstream(rows), now: () => Date.UTC(2021, 0, 3)};
+        const store = new CatalogIndexStore(options);
+        const original = await store.sync();
+        await store.sync({maxPages: 12});
+        const fragment = path.join(directory, store.state.id, '1.json');
+        const projected = JSON.parse(fs.readFileSync(fragment, 'utf8'));
+        assert.equal(projected.length, 2);
+        if (damage === 'missing') fs.unlinkSync(fragment);
+        if (damage === 'empty') fs.writeFileSync(fragment, '[]');
+        if (damage === 'malformed') fs.writeFileSync(fragment, '[{');
+        if (damage === 'substituted') fs.writeFileSync(fragment, JSON.stringify([projected[0]]));
+        const resumed = new CatalogIndexStore(options);
+        const failed = await resumed.sync();
+        assert.equal(failed.snapshotId, original.snapshotId);
+        assert.equal(failed.sync.status, 'partial');
+        assert.equal(failed.sync.lastError.reason, 'invalid_scan_fragment');
+        assert.deepEqual(new CatalogIndexStore(options).query().items.map(i => i.Id), ['one', 'two']);
+        rows.push(row('three'));
+        const recovered = await resumed.sync();
+        assert.equal(recovered.sync.status, 'complete');
+        assert.notEqual(recovered.snapshotId, original.snapshotId);
+        assert.equal(resumed.query().meta.total, 3);
+    });
+}
+
 test('browse preserves subscription dates after reloading the catalog snapshot', async t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-subscriptions-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
@@ -140,6 +170,46 @@ test('read replicas refresh import progress before the first snapshot is publish
         assert.equal(reader.coverage().sync.pages, 2);
         assert.equal(reader.coverage().status, 'partial');
     } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('a warm replica keeps its last complete generation as stale while replacement is missing or damaged', t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-replica-test-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    const file = path.join(directory, 'snapshot.json');
+    const stamp = new Date().toISOString();
+    const write = id => fs.writeFileSync(file, JSON.stringify({id, updatedAt: stamp, horizon: stamp, items: [projectOffer(row(id))]}));
+    write('previous');
+    const store = new CatalogIndexStore({directory});
+    for (const text of [null, '{', '{}', '{"id":"new","items":[{}]}']) {
+        if (text === null) fs.unlinkSync(file);
+        else fs.writeFileSync(file, text);
+        store.lastReadCheck = 0;
+        store.refreshReader();
+        const page = store.query();
+        assert.deepEqual(page.items.map(item => item.Id), ['previous']);
+        assert.equal(page.coverage.status, 'stale');
+        assert.equal(store.coverage().reason, 'snapshot_read_failed');
+    }
+    write('repaired');
+    store.lastReadCheck = 0;
+    store.refreshReader();
+    assert.equal(store.coverage().status, 'complete');
+    assert.equal(store.coverage().snapshotId, 'repaired');
+});
+
+test('an invalid retained file expires the cursor instead of serving an empty or unrelated page', t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-retained-test-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    const id = require('node:crypto').randomUUID();
+    const snapshot = {id, updatedAt: new Date().toISOString(), items: ['a','b'].map(key => projectOffer(row(key)))};
+    const cursor = new CatalogOfferIndex(snapshot).query({limit: 1}).pagination.nextCursor;
+    fs.mkdirSync(path.join(directory, 'snapshots'));
+    fs.writeFileSync(path.join(directory, 'snapshot.json'), JSON.stringify({...snapshot, id: 'new'}));
+    const store = new CatalogIndexStore({directory});
+    for (const text of ['{', JSON.stringify({id, items: null})]) {
+        fs.writeFileSync(path.join(directory, 'snapshots', id + '.json'), text);
+        assert.throws(() => store.query({limit: 1, cursor}), {status: 409});
+    }
 });
 
 test('sorts neutral title variants consistently and keeps unknown prices last', () => {

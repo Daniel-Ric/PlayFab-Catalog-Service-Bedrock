@@ -2,9 +2,41 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const {createHash} = require("node:crypto");
 const {readJson, writeJsonAtomicAsync} = require("../utils/storage");
 const {createScan, scanCatalog} = require("./catalogPartitionScanner");
 const {CatalogOfferIndex, projectOffer} = require("./catalogOfferIndex");
+const generationId = /^[0-9a-f-]{36}$/;
+const retentionMs = 120000;
+
+function readSnapshot(file, required = false) {
+    const snapshot = readJson(file, null);
+    if (!snapshot && !required && !fs.existsSync(file)) return null;
+    if (!snapshot?.id || !Array.isArray(snapshot.items) || snapshot.items.some(item => !item?.Id)) {
+        throw new Error('Invalid catalog snapshot');
+    }
+    return snapshot;
+}
+
+const nextDigest = (previous, rows) => createHash('sha256').update(previous).update(JSON.stringify(rows)).digest('hex');
+async function collectObserved(state, directory) {
+    if (!Number.isSafeInteger(state.sequence) || state.sequence < 0 || state.sequence > state.pages) return null;
+    const observed = new Map();
+    let digest = '';
+    for (let sequence = 1; sequence <= state.sequence; sequence++) {
+        let rows;
+        try {
+            rows = JSON.parse(await fs.promises.readFile(path.join(directory, `${sequence}.json`), 'utf8'));
+        } catch (error) {
+            if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+            throw error;
+        }
+        if (!Array.isArray(rows) || !rows.length || rows.some(row => !row?.Id)) return null;
+        digest = nextDigest(digest, rows);
+        for (const row of rows) observed.set(row.Id, row);
+    }
+    return state.fragmentDigest === undefined || digest === state.fragmentDigest ? observed : null;
+}
 
 class CatalogIndexStore {
     constructor({directory, fetchPage, registry = [], now = Date.now}) {
@@ -18,11 +50,11 @@ class CatalogIndexStore {
     reload() {
         const snapshotPath = path.join(this.directory, "snapshot.json");
         const modified = fs.existsSync(snapshotPath) ? fs.statSync(snapshotPath).mtimeMs : 0;
-        if (this.index && modified === this.snapshotModified) {
+        if (this.index && !this.index.readFailed && modified === this.snapshotModified) {
             this.readSyncState();
             return;
         }
-        this.index = new CatalogOfferIndex(readJson(snapshotPath, null), {now: this.now});
+        this.index = new CatalogOfferIndex(readSnapshot(snapshotPath, Boolean(this.index?.snapshot)), {now: this.now});
         this.snapshotModified = modified;
         this.readSyncState();
     }
@@ -42,27 +74,42 @@ class CatalogIndexStore {
     refreshReader() {
         if (this.running || Date.now() - (this.lastReadCheck || 0) < 5000) return;
         this.lastReadCheck = Date.now();
-        const file = path.join(this.directory, "snapshot.json");
-        const modified = fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0;
-        if (modified !== this.snapshotModified) { this.reload(); this.snapshotModified = modified; }
-        else this.readSyncState();
+        try {
+            this.reload();
+        } catch (error) {
+            if (!this.index?.snapshot) throw error;
+            this.index.readFailed = true;
+        }
+    }
+    retain(index, expiresAt) {
+        this.retainedIndex = index;
+        this.retainedUntil = expiresAt;
+        clearTimeout(this.retainedIndexTimer);
+        this.retainedIndexTimer = setTimeout(() => {
+            this.retainedIndex = null;
+            this.retainedIndexTimer = null;
+        }, Math.max(1, expiresAt - this.now()));
+        this.retainedIndexTimer.unref();
     }
     query(input = {}) {
         let snapshotId;
-        try { snapshotId = JSON.parse(Buffer.from(String(input.cursor || ''), 'base64url').toString()).snapshot; } catch {}
-        if (snapshotId && snapshotId !== this.index.snapshot?.id && /^[0-9a-f-]{36}$/.test(snapshotId)) {
+        if (input.cursor) {
+            try { snapshotId = JSON.parse(Buffer.from(String(input.cursor), 'base64url').toString()).snapshot; } catch {}
+        }
+        if (snapshotId && snapshotId !== this.index.snapshot?.id && generationId.test(snapshotId)) {
+            if (this.retainedIndex?.snapshot.id === snapshotId && this.now() < this.retainedUntil) {
+                return this.retainedIndex.query(input);
+            }
             const file = path.join(this.directory, 'snapshots', `${snapshotId}.json`);
             const modified = fs.statSync(file, {throwIfNoEntry: false})?.mtimeMs;
-            const expiresAt = modified + 120000;
+            const expiresAt = modified + retentionMs;
             if (this.now() < expiresAt) {
-                if (this.retainedIndex?.snapshot.id !== snapshotId) {
-                    this.retainedIndex = new CatalogOfferIndex(readJson(file, null), {now: this.now});
-                    clearTimeout(this.retainedIndexTimer);
-                    this.retainedIndexTimer = setTimeout(() => {
-                        this.retainedIndex = null;
-                        this.retainedIndexTimer = null;
-                    }, Math.max(1, expiresAt - this.now()));
-                    this.retainedIndexTimer.unref();
+                try {
+                    const snapshot = readSnapshot(file, true);
+                    if (snapshot.id !== snapshotId) throw new Error('Retained snapshot mismatch');
+                    this.retain(new CatalogOfferIndex(snapshot, {now: this.now}), expiresAt);
+                } catch {
+                    throw Object.assign(new Error('Catalog snapshot changed; restart pagination'), {status: 409});
                 }
                 return this.retainedIndex.query(input);
             }
@@ -89,30 +136,35 @@ class CatalogIndexStore {
             const previous = this.index.snapshot;
             const checkpointFile = path.join(this.directory, incremental && previous ? 'incremental-checkpoint.json' : 'checkpoint.json');
             let state = readJson(checkpointFile, null);
-            if (!state || state.status === "complete") {
+            if (!state || state.status === "complete" || state.id === previous?.id || state.error?.reason === 'invalid_scan_fragment') {
                 state = createScan({now: this.now(), since: incremental && previous
                     ? new Date(Date.parse(previous.horizon) - 15 * 60000).toISOString() : null});
+                state.fragmentDigest = '';
             }
             this.state = state;
             state.lastAttemptAt = new Date(this.now()).toISOString();
             const pagesDir = path.join(this.directory, state.id);
-            fs.mkdirSync(pagesDir, {recursive: true});
             await scanCatalog({state, fetchPage: this.fetchPage, maxPages, signal, commit: async (checkpoint, rows) => {
-
+                if (checkpoint.status === 'complete') return;
                 if (rows.length) {
                     const sequence = checkpoint.sequence + 1;
-                    await writeJsonAtomicAsync(path.join(pagesDir, `${sequence}.json`), rows.map(row => ({...projectOffer(row, this.registry), indexObservedAt: this.now()})));
+                    const projected = rows.map(row => ({...projectOffer(row, this.registry), indexObservedAt: this.now()}));
+                    await writeJsonAtomicAsync(path.join(pagesDir, `${sequence}.json`), projected);
+                    if (checkpoint.fragmentDigest !== undefined) checkpoint.fragmentDigest = nextDigest(checkpoint.fragmentDigest, projected);
                     checkpoint.sequence = sequence;
                 }
                 await writeJsonAtomicAsync(checkpointFile, checkpoint);
             }});
             if (state.status !== "complete") return this.coverage();
+            state.status = 'partial';
+            const observed = await collectObserved(state, pagesDir);
+            if (!observed) {
+                state.error = {reason: 'invalid_scan_fragment'};
+                await writeJsonAtomicAsync(checkpointFile, state);
+                return this.coverage();
+            }
             const offers = new Map((previous?.items || []).map(item => [item.Id, {...item,
                 ...(state.since || item.indexObservedAt > Date.parse(state.horizon) ? {} : {archived: true, availability: "not_observed"})}]));
-            const observed = new Map();
-            for (let sequence = 1; sequence <= state.sequence; sequence++) {
-                for (const row of readJson(path.join(pagesDir, `${sequence}.json`), [])) observed.set(row.Id, row);
-            }
             for (const [id, row] of observed) {
                 const old = offers.get(id);
                 if ((old?.indexObservedAt || 0) > (row.indexObservedAt || 0)) continue;
@@ -137,16 +189,21 @@ class CatalogIndexStore {
                 const retained = path.join(snapshotsDir, `${previous.id}.json`);
                 const temporary = `${retained}.${process.pid}.tmp`;
                 await fs.promises.copyFile(path.join(this.directory, 'snapshot.json'), temporary);
-                fs.utimesSync(temporary, this.now() / 1000, this.now() / 1000);
+                const copiedAt = this.now();
+                fs.utimesSync(temporary, copiedAt / 1000, copiedAt / 1000);
                 fs.renameSync(temporary, retained);
             }
             await writeJsonAtomicAsync(path.join(this.directory, "snapshot.json"), snapshot);
             this.index = new CatalogOfferIndex(snapshot, {now: this.now});
             this.snapshotModified = fs.statSync(path.join(this.directory, 'snapshot.json')).mtimeMs;
+            state.status = 'complete';
+            await writeJsonAtomicAsync(checkpointFile, state);
             for (const entry of fs.readdirSync(snapshotsDir)) {
                 if (!/^[0-9a-f-]{36}\.json$/.test(entry)) continue;
                 const file = path.join(snapshotsDir, entry);
-                if (this.now() - fs.statSync(file).mtimeMs > 120000) fs.unlinkSync(file);
+                if (this.now() - fs.statSync(file).mtimeMs > retentionMs) {
+                    fs.unlinkSync(file);
+                }
             }
 
             const activeScans = new Set([state.id, ...['checkpoint.json', 'incremental-checkpoint.json']

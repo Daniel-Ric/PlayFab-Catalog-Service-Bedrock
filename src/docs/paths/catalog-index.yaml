@@ -186,4 +186,4 @@
     security: []
     tags: [Marketplace]
     responses:
-      '200': {description: "Snapshot age, open partitions and sync outcome"}
+      '200': {description: "Snapshot age, open partitions and sync outcome. A warm reader can retain its stale generation with reason snapshot_read_failed. An invalid_scan_fragment sync error schedules a fresh scan."}

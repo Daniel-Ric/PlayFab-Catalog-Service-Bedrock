@@ -136,7 +136,9 @@ class CatalogIndexStore {
                 return this.retainedIndex.query(input);
             }
         }
-        return this.index.query(input);
+        const page = this.index.query(input);
+        if (page.pagination.nextCursor) this.pagedId = page.coverage.snapshotId;
+        return page;
     }
     async sync({incremental = false, maxPages = Infinity, signal} = {}) {
         if (this.running) return this.coverage();
@@ -194,8 +196,12 @@ class CatalogIndexStore {
                 await writeJsonAtomicAsync(checkpointFile, state);
                 return this.coverage();
             }
-            const offers = new Map((previous?.items || []).map(item => [item.Id, {...item,
-                ...(state.since || item.indexObservedAt > Date.parse(state.horizon) ? {} : {archived: true, availability: "not_observed"})}]));
+            const offers = new Map();
+            const horizon = Date.parse(state.horizon);
+            for (const item of previous?.items || []) {
+                offers.set(item.Id, state.since || item.indexObservedAt > horizon
+                    ? item : {...item, archived: true, availability: "not_observed"});
+            }
             for (const [id, row] of observed) {
                 const old = offers.get(id);
                 if ((old?.indexObservedAt || 0) > (row.indexObservedAt || 0)) continue;
@@ -216,6 +222,7 @@ class CatalogIndexStore {
                 lastFullScanAt: state.since ? previous.lastFullScanAt : state.horizon, items: [...offers.values()]};
             const snapshotsDir = path.join(this.directory, 'snapshots');
             fs.mkdirSync(snapshotsDir, {recursive: true});
+            let retainedUntil;
             if (previous) {
                 const retained = path.join(snapshotsDir, `${previous.id}.json`);
                 const temporary = `${retained}.${process.pid}.tmp`;
@@ -223,8 +230,15 @@ class CatalogIndexStore {
                 const copiedAt = this.now();
                 fs.utimesSync(temporary, copiedAt / 1000, copiedAt / 1000);
                 fs.renameSync(temporary, retained);
+                retainedUntil = copiedAt + retentionMs;
             }
             await writeJsonAtomicAsync(path.join(this.directory, "snapshot.json"), snapshot);
+            if (previous && state.since && this.pagedId === previous.id && observed.size * 2 <= previous.items.length
+                && retainedUntil > this.now()) {
+                const orders = this.index.cache;
+                while (orders.size > 8) orders.delete(orders.keys().next().value);
+                this.retain(this.index, retainedUntil);
+            }
             this.index = new CatalogOfferIndex(snapshot, {now: this.now});
             this.snapshotModified = fs.statSync(path.join(this.directory, 'snapshot.json')).mtimeMs;
             state.status = 'complete';

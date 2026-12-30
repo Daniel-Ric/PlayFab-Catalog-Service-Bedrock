@@ -192,6 +192,31 @@ test('empty deltas advance the durable horizon without rebuilding the catalog or
     assert.equal(fs.readdirSync(path.join(directory, 'snapshots')).some(file => file.includes(first.snapshotId)), false);
 });
 
+test('small deltas share unchanged records and keep the last paged reader until expiry', async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-shared-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    let now = Date.UTC(2026, 11, 20);
+    const rows = [row('one'), row('two'), row('three')];
+    const store = new CatalogIndexStore({directory, fetchPage: upstream(rows), now: () => now});
+    await store.sync();
+    const original = store.index;
+    const oldSnapshot = JSON.stringify(original.snapshot);
+    const old = store.query({limit: 1});
+    const follow = {limit: 1, cursor: old.pagination.nextCursor};
+    const expected = original.query(follow);
+    now += 60000;
+    rows[1] = row('two', {Title: {NEUTRAL: 'Revised'}, LastModifiedDate: new Date(now - 100).toISOString()});
+    await store.sync({incremental: true});
+    assert.equal(JSON.stringify(original.snapshot), oldSnapshot);
+    assert.equal(store.index.items.find(item => item.Id === 'two').Title.NEUTRAL, 'Revised');
+    assert.ok(store.index.snapshot.items.find(item => item.Id === 'one') === original.snapshot.items.find(item => item.Id === 'one'),
+        'an unchanged record was copied during the incremental merge');
+    assert.deepEqual(store.query(follow), expected);
+    assert.ok(store.retainedIndex === original, 'reparsed the previous snapshot to serve an in-flight cursor');
+    now += 120001;
+    assert.throws(() => store.query(follow), {status: 409});
+});
+
 test('a malformed optional watermark cannot prevent reading a verified snapshot', async t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-horizon-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));

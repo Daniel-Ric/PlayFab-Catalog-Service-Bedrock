@@ -15,6 +15,7 @@
 require("dotenv").config();
 const express = require("express");
 const compression = require("compression");
+const {setErrorHeaders} = require("./utils/retryAfter");
 const {withVerifiedCatalogPages} = require("./utils/catalogReadContext");
 const cors = require("cors");
 const jwt = require("jsonwebtoken");
@@ -489,11 +490,13 @@ app.use("/health", enforceAuth, authLimiter, healthLimiter, cacheHeaders(5, 5), 
 app.use("/version", enforceAuth, authLimiter, versionLimiter, versionRoutes);
 
 app.use((req, res) => {
+    setErrorHeaders(res);
     res.status(404).json({error: "Route not found."});
 });
 
 app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
+    setErrorHeaders(res, err);
 
     const status = err.status || 500;
     const traceId = req.headers["x-request-id"] || req.id;

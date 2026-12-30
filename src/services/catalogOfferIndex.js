@@ -89,8 +89,8 @@ class CatalogOfferIndex {
         }
     }
     coverage() {
-        return {status: !this.snapshot ? "partial" : this.now() - Date.parse(this.snapshot.updatedAt) > this.staleMs ? "stale" : "complete",
-            reason: this.snapshot ? null : "initial_import_pending", snapshotId: this.snapshot?.id || null,
+        return {status: !this.snapshot ? "partial" : this.readFailed || this.now() - Date.parse(this.snapshot.updatedAt) > this.staleMs ? "stale" : "complete",
+            reason: !this.snapshot ? "initial_import_pending" : this.readFailed ? "snapshot_read_failed" : null, snapshotId: this.snapshot?.id || null,
             updatedAt: this.snapshot?.updatedAt || null, asOf: this.snapshot?.horizon || null,
             totalIsExact: Boolean(this.snapshot)};
     }

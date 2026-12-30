@@ -234,6 +234,61 @@ test('a malformed optional watermark cannot prevent reading a verified snapshot'
     assert.equal(new CatalogIndexStore(options).coverage().asOf, new Date(now).toISOString());
 });
 
+test('one sort extracts its date keys once per offer and can serve another page size', () => {
+    let reads = 0;
+    const items = ['b','c','a','d','e','f','g','h'].map((id, i) => ({
+        ...projectOffer(row(id)),
+        get StartDate() { reads++; return i === 3 ? 'invalid' : i % 2 ? '2026-03-01' : '2026-01-01'; }
+    }));
+    const index = new CatalogOfferIndex({id: 'same', items});
+    reads = 0;
+    const page = index.query({limit: 2});
+    assert.deepEqual(page.items.map(i => i.Id), ['c', 'f']);
+    assert.ok(reads <= items.length, 'reparsed dates for each comparison');
+    const firstReads = reads;
+    assert.deepEqual(index.query({limit: 8}).items.map(i => i.Id), ['c','f','h','a','b','e','g','d']);
+    assert.equal(reads, firstReads);
+    assert.throws(() => index.query({limit: 8, cursor: page.pagination.nextCursor}), {status: 400});
+});
+
+test('moving windows reuse only equivalent orders and keep cursor dates exact', () => {
+    const t = Date.UTC(2026, 11, 12);
+    const iso = n => new Date(t + n).toISOString();
+    const items = [0, 0, 1, 200, 201, 202].map((n,i) => projectOffer(row(i, {
+        StartDate: i === 1 ? null : iso(n), CreationDate: iso(n), Rating: {TotalCount: 1}
+    })));
+    items.push(projectOffer(row(6, {StartDate:'invalid'})));
+    const index = new CatalogOfferIndex({id:'s', items});
+    const query = (lo, hi, extra = {}) => ({sort:'popular', startDateFrom:iso(lo), startDateTo:iso(hi), limit:2, ...extra});
+    const one = index.query(query(0,100));
+    const two = index.query(query(0,199));
+    assert.equal(index.cache.size, 1, 'repeated a full filter and sort inside an empty interval');
+    assert.equal(two.meta.total, 3);
+    assert.deepEqual(two.items.map(i => i.Id), ['0','1']);
+    assert.notEqual(one.pagination.nextCursor, two.pagination.nextCursor);
+    assert.throws(() => index.query(query(0,199,{cursor:one.pagination.nextCursor})), {status:400});
+    assert.equal(index.query(query(0,200)).meta.total, 4);
+    assert.deepEqual(index.query(query(1,200)).items.map(i => i.Id), ['2','3']);
+    assert.deepEqual(index.query(query(200,201)).items.map(i => i.Id), ['3','4']);
+    assert.equal(index.query(query(1,200,{scope:'persona'})).meta.total,0);
+    assert.equal(index.query(query(1,200,{archived:true})).meta.total,0);
+    assert.equal(index.query(query(1,200,{category:'addon'})).meta.total,0);
+});
+
+test('statistics reuse the same snapshot counts, keeping freshness and response objects independent', () => {
+    let now = Date.UTC(2026,11,1), reads = 0;
+    const item = {...projectOffer(row('live')), get archived() { reads++; return false; }};
+    const index = new CatalogOfferIndex({items:[item],updatedAt:new Date(now).toISOString()}, {now:()=>now});
+    const a = index.stats();
+    const count = reads;
+    a.scopes.marketplace = 42;
+    now += 28*3600000;
+    const b = index.stats();
+    assert.deepEqual(b.scopes, {marketplace:1});
+    assert.equal(b.coverage.status, 'stale');
+    assert.equal(reads, count, 'rescanned the entire catalog for unchanged stats');
+});
+
 test('home is bounded and limits one creator per block', () => {
     const index = new CatalogOfferIndex({id: 'home', updatedAt: new Date().toISOString(), items: Array.from({length: 300}, (_, i) => projectOffer(row(i)))});
     for (const block of Object.values(index.home().blocks)) assert.ok(block.length <= 3);

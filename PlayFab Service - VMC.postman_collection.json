@@ -1041,7 +1041,7 @@
               "response": []
             }
           ],
-          "description": "Public, read-only views of the local production catalog index. No token or title alias is required."
+          "description": "Public, read-only views of the local production catalog index. No token or title alias is required. Restart pagination after a 409. For a temporarily unavailable reader (503), retry with backoff."
         },
         {
           "name": "Creator Pages",

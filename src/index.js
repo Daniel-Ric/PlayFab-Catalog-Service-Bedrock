@@ -15,6 +15,7 @@
 require("dotenv").config();
 const express = require("express");
 const compression = require("compression");
+const {withVerifiedCatalogPages} = require("./utils/catalogReadContext");
 const cors = require("cors");
 const jwt = require("jsonwebtoken");
 const helmet = require("helmet");
@@ -456,7 +457,7 @@ app.use("/session", enforceAuth, requireRole("admin"), adminLimiter, sessionRout
 app.use("/titles", enforceAuth, adminLimiter, titlesRoutes);
 app.use("/creators", enforceAuth, adminLimiter, creatorsRoutes);
 
-app.use("/marketplace", enforceAuth, authLimiter, marketplaceLimiter);
+app.use("/marketplace", enforceAuth, authLimiter, marketplaceLimiter, (_req, _res, next) => withVerifiedCatalogPages(next));
 
 app.use("/marketplace/all", cacheHeaders(60, 300), mpAll);
 app.use("/marketplace/creator-pages", cacheHeaders(60, 300), mpCreatorPages);

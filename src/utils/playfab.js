@@ -24,6 +24,7 @@ const {sessionCache, dataCache} = require("../config/cache");
 const logger = require("../config/logger");
 const {upstreamGuard} = require("../services/playfabUpstreamGuard");
 const {retryAfterMs} = require("./retryAfter");
+const {verifyCatalogPages, catalogScanKey} = require("./catalogReadContext");
 const {sanitizeCatalogItem} = require("./catalogSanitizer");
 const {transformImages} = require("./catalogImages");
 
@@ -476,7 +477,7 @@ function catalogSearchHitId(hit) {
 async function fetchCatalogSearchItemsV2(titleId, options = {}) {
     const key = `pf:scan:v2:${titleId}:${stringify({...options, maxBatches: undefined})}`;
     const maxItems = catalogV2ScanLimit(options);
-    const scan = await dataCache.getOrSetDerivedAsync(key,
+    const scan = await dataCache.getOrSetDerivedAsync(catalogScanKey(key),
         previous => fetchCatalogSearchItemsV2Internal(titleId, options, previous),
         result => result.complete || result.scannedHits >= maxItems);
     const result = sortCatalogItems(uniqueCatalogItems(transformCatalogItems(scan.rawItems.slice(0, maxItems))), options.orderBy || "StartDate desc");
@@ -503,12 +504,15 @@ async function fetchCatalogSearchItemsV2Internal(titleId, {
     concurrency = 5,
     maxBatches = 0,
     orderBy = "StartDate desc"
-}, previous) {
+}, previous, readPage = payload => sendPlayFabRequest(titleId, "Catalog/SearchItems", payload, "X-EntityToken", 3, os),
+   loadDetails = ids => getItemsByIds(titleId, ids, os, GET_ITEMS_MAX_IDS, Math.min(4, Math.max(1, concurrency)))) {
     const maxItems = catalogV2ScanLimit({batchSize, maxBatches});
     const items = previous ? previous.rawItems.slice() : [];
     const seenTokens = new Set(previous?.seenTokens || []);
     let continuationToken = previous?.continuationToken || "";
     let scannedHits = previous?.scannedHits || 0;
+    let consecutiveEmpty = 0;
+    const verify = verifyCatalogPages();
     let complete = false;
 
     while (scannedHits < maxItems) {
@@ -522,21 +526,36 @@ async function fetchCatalogSearchItemsV2Internal(titleId, {
         if (!payload.OrderBy) delete payload.OrderBy;
         if (continuationToken) payload.ContinuationToken = continuationToken;
 
-        const data = await sendPlayFabRequest(titleId, "Catalog/SearchItems", payload, "X-EntityToken", 3, os);
-        const hits = data?.Items || data?.items || [];
+        const data = await readPage(payload);
+        const hits = verify ? data?.Items ?? data?.items : data?.Items || data?.items || [];
+        const nextToken = data?.ContinuationToken || data?.continuationToken || "";
+        if (verify && (!Array.isArray(hits) || hits.some(hit => !catalogSearchHitId(hit))
+            || typeof nextToken !== 'string'
+            || (nextToken && (nextToken === continuationToken || seenTokens.has(nextToken)))
+            || (!hits.length && nextToken && consecutiveEmpty >= 3))) {
+            throw Object.assign(new Error('Invalid catalog search page or continuation'), {
+                status: 503, code: 'CATALOG_V2_INVALID_PAGE'
+            });
+        }
         if (!hits.length) {
+            if (verify && nextToken) {
+                consecutiveEmpty++;
+                seenTokens.add(nextToken);
+                continuationToken = nextToken;
+                continue;
+            }
             complete = true;
             break;
         }
+        consecutiveEmpty = 0;
         scannedHits += hits.length;
 
         const hitEntries = hits.map(hit => ({id: catalogSearchHitId(hit), item: catalogSearchHitItem(hit)})).filter(entry => entry.item);
         const ids = hitEntries.map(entry => entry.id).filter(Boolean);
-        const fullItems = await getItemsByIds(titleId, ids, os, GET_ITEMS_MAX_IDS, Math.min(4, Math.max(1, concurrency)));
+        const fullItems = await loadDetails(ids);
         const fullById = new Map(fullItems.map(item => [catalogItemId(item), item]));
         items.push(...hits.map(hit => fullById.get(catalogSearchHitId(hit)) || catalogSearchHitItem(hit)));
 
-        const nextToken = data?.ContinuationToken || data?.continuationToken || "";
         if (!nextToken || nextToken === continuationToken || seenTokens.has(nextToken)) {
             complete = true;
             break;
@@ -549,12 +568,13 @@ async function fetchCatalogSearchItemsV2Internal(titleId, {
 }
 
 function isTransientCatalogSearchError(error) {
+    if (error?.code === 'CATALOG_V2_INVALID_PAGE') return false;
     const status = Number(error?.status || error?.response?.status) || 0;
     return error?.code === "PLAYFAB_CIRCUIT_OPEN" || [429, 500, 502, 503, 504].includes(status);
 }
 
 async function fetchCatalogSearchItems(titleId, options = {}) {
-    return dataCache.getOrSetDerivedAsync(`pf:scan:${titleId}:${stringify(options)}`, async () => {
+    return dataCache.getOrSetDerivedAsync(catalogScanKey(`pf:scan:${titleId}:${stringify(options)}`), async () => {
         try {
             return await fetchCatalogSearchItemsLegacy(titleId, options);
         } catch (error) {
@@ -798,6 +818,7 @@ module.exports = {
     getItemReviewSummary,
     getItemReviews,
     _internals: {
+        fetchCatalogSearchItemsV2Internal,
         isRetryableUpstreamStatus,
         retryDelayForStatus,
         catalogDateBounds,

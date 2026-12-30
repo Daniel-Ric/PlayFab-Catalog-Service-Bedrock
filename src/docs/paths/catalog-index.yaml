@@ -155,6 +155,7 @@
       '200': {description: "Items, pagination, and explicit snapshot coverage"}
       '400': {description: Invalid filter value or cursor that is malformed or belongs to a different query}
       '409': {description: The cursor's snapshot has expired. Restart pagination without the cursor.}
+      '503': {description: Catalog reader is temporarily unavailable. Retry with backoff.}
 /marketplace/home:
   get:
     summary: Get discovery blocks from the local production catalog
@@ -172,6 +173,7 @@
     responses:
       '200': {description: At most 12 cards in each of six blocks plus coverage}
       '400': {description: Creator name exceeds the normalized length limit}
+      '503': {description: Catalog reader is temporarily unavailable. Retry with backoff.}
 /marketplace/index-stats:
   get:
     summary: Get catalog counts by scope and category
@@ -180,6 +182,7 @@
     tags: [Marketplace]
     responses:
       '200': {description: Scope and category counts plus coverage}
+      '503': {description: Catalog reader is temporarily unavailable. Retry with backoff.}
 /marketplace/coverage:
   get:
     summary: Persistent catalog import progress and last error
@@ -187,3 +190,4 @@
     tags: [Marketplace]
     responses:
       '200': {description: "Snapshot age, open partitions and sync outcome. A warm reader can retain its stale generation with reason snapshot_read_failed. An invalid_scan_fragment sync error schedules a fresh scan."}
+      '503': {description: Catalog reader is temporarily unavailable. Retry with backoff.}

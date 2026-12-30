@@ -59,8 +59,9 @@ async function collectObserved(state, directory) {
 }
 
 class CatalogIndexStore {
-    constructor({directory, fetchPage, registry = [], now = Date.now}) {
+    constructor({directory, fetchPage, registry = [], now = Date.now, workerId}) {
         this.directory = directory;
+        this.workerId = workerId;
         this.fetchPage = fetchPage;
         this.registry = registry;
         this.now = now;
@@ -146,7 +147,7 @@ class CatalogIndexStore {
         let lock;
         try {
             lock = fs.openSync(lockPath, "wx");
-            fs.writeFileSync(lock, JSON.stringify({pid: process.pid, host: os.hostname()}));
+            fs.writeFileSync(lock, JSON.stringify({pid: process.pid, host: os.hostname(), workerId: this.workerId}));
         } catch (error) {
             if (error.code !== "EEXIST") throw error;
 
@@ -269,32 +270,54 @@ class CatalogIndexStore {
     }
 }
 
-let singleton;
+function storeOptions() {
+    const {sendPlayFabRequest} = require("../utils/playfab");
+    const {resolveTitle} = require("../utils/titles");
+    return {
+        directory: path.resolve(process.env.CATALOG_INDEX_DIRECTORY || path.join(__dirname, "../data/catalog-index")),
+        registry: require("../utils/creators").loadCreators(),
+        fetchPage: payload => sendPlayFabRequest(resolveTitle("prod"), "Catalog/SearchItems", payload, "X-EntityToken", 3, process.env.OS || "iOS", {priority: "background"})
+    };
+}
+
+let singleton, runtime;
 function getCatalogIndexStore() {
-    if (!singleton) {
-        const {sendPlayFabRequest} = require("../utils/playfab");
-        const {resolveTitle} = require("../utils/titles");
-        singleton = new CatalogIndexStore({
-            directory: path.resolve(process.env.CATALOG_INDEX_DIRECTORY || path.join(__dirname, "../data/catalog-index")),
-            registry: require("../utils/creators").loadCreators(),
-            fetchPage: payload => sendPlayFabRequest(resolveTitle("prod"), "Catalog/SearchItems", payload, "X-EntityToken", 3, process.env.OS || "iOS", {priority: "background"})
-        });
+    return singleton ??= new CatalogIndexStore(storeOptions());
+}
+
+function getCatalogIndexRuntime() {
+    if (process.env.CATALOG_INDEX_WORKER === 'false') return getCatalogIndexStore();
+    return runtime ??= require('./catalogIndexWorkerClient').createCatalogIndexWorker(storeOptions());
+}
+
+function readCatalogIndex(store, action, query) {
+    store.refreshReader();
+    switch (action) {
+        case "browse": return store.query(query);
+        case "home": return store.index.home(query);
+        case "coverage": return store.coverage();
+        case "index-stats": return store.index.stats();
+        default: throw Object.assign(new Error("Unsupported catalog action"), {status: 400});
     }
-    return singleton;
+}
+
+async function runCatalogSyncPass(store) {
+    store.refreshReader();
+    if (store.index.snapshot) await store.sync({incremental: true, maxPages: 20});
+    const fullAge = store.now() - Date.parse(store.index.snapshot?.lastFullScanAt || "1970-01-01");
+    if (fullAge >= 24 * 3600000) await store.sync({maxPages: 20});
+    return store.state?.error || null;
 }
 function startCatalogIndexSync(logger) {
     if (process.env.CATALOG_INDEX_SYNC_ENABLED === "false") return;
-    const store = getCatalogIndexStore();
+    const store = getCatalogIndexRuntime();
     let ticking = false;
     const tick = async () => {
         if (ticking) return;
         ticking = true;
         try {
-            store.refreshReader();
-            if (store.index.snapshot) await store.sync({incremental: true, maxPages: 20});
-            const fullAge = Date.now() - Date.parse(store.index.snapshot?.lastFullScanAt || "1970-01-01");
-            if (fullAge >= 24 * 3600000) await store.sync({maxPages: 20});
-            if (store.state?.error) logger.warn("Catalog sync incomplete", store.state.error);
+            const error = store.tick ? await store.tick() : await runCatalogSyncPass(store);
+            if (error) logger.warn("Catalog sync incomplete", error);
         } catch (error) { logger.error(`Catalog index sync: ${error.message}`); }
         finally { ticking = false; }
     };
@@ -303,4 +326,5 @@ function startCatalogIndexSync(logger) {
     timer.unref();
     return timer;
 }
-module.exports = {CatalogIndexStore, getCatalogIndexStore, startCatalogIndexSync};
+module.exports = {CatalogIndexStore, getCatalogIndexStore, startCatalogIndexSync, getCatalogIndexRuntime,
+    readCatalogIndex, runCatalogSyncPass};

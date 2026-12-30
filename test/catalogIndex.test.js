@@ -155,6 +155,60 @@ test('browse preserves subscription dates after reloading the catalog snapshot',
     assert.deepEqual(item.DisplayProperties, dates);
 });
 
+test('empty deltas advance the durable horizon without rebuilding the catalog or invalidating cursors', async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-empty-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    let now = Date.UTC(2026, 11, 20);
+    const rows = [row('one'), row('two')];
+    const options = {directory, fetchPage: upstream(rows), now: () => now};
+    const store = new CatalogIndexStore(options);
+    const first = await store.sync();
+    const cursor = store.query({limit: 1}).pagination.nextCursor;
+    const file = path.join(directory, 'snapshot.json');
+    const before = fs.readFileSync(file, 'utf8');
+    now += 3600000;
+    const updated = await store.sync({incremental: true});
+    assert.equal(updated.snapshotId, first.snapshotId);
+    assert.equal(updated.asOf, new Date(now).toISOString());
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    const restarted = new CatalogIndexStore(options);
+    assert.equal(restarted.coverage().asOf, updated.asOf);
+    assert.equal(restarted.coverage().sync.lastFullScanAt, first.asOf);
+    now += 180000;
+    assert.equal(restarted.query({limit: 1, cursor}).items[0].Id, 'two');
+    rows.push(row('new', {LastModifiedDate: new Date(now - 100).toISOString()}));
+    const changed = await restarted.sync({incremental: true});
+    assert.notEqual(changed.snapshotId, first.snapshotId);
+    const reader = new CatalogIndexStore(options);
+    assert.equal(reader.query().meta.total, 3);
+    const retained = reader.query({limit: 1, cursor});
+    assert.equal(retained.coverage.snapshotId, first.snapshotId);
+    assert.equal(retained.coverage.asOf, updated.asOf);
+    assert.equal(retained.coverage.updatedAt, updated.updatedAt);
+    assert.equal(retained.items[0].Id, 'two');
+    now += 121000;
+    await restarted.sync();
+    assert.throws(() => reader.query({limit: 1, cursor}), {status: 409});
+    assert.equal(fs.readdirSync(path.join(directory, 'snapshots')).some(file => file.includes(first.snapshotId)), false);
+});
+
+test('a malformed optional watermark cannot prevent reading a verified snapshot', async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-horizon-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    let now = Date.UTC(2026, 11, 20);
+    const options = {directory, fetchPage: upstream([row('offer')]), now: () => now};
+    const writer = new CatalogIndexStore(options);
+    const first = await writer.sync();
+    now += 3600000;
+    await writer.sync({incremental: true});
+    fs.writeFileSync(path.join(directory, 'snapshots', first.snapshotId + '.watermark.json'), '{');
+    const reader = new CatalogIndexStore(options);
+    assert.equal(reader.query().items[0].Id, 'offer');
+    assert.equal(reader.coverage().asOf, first.asOf);
+    await reader.sync({incremental: true});
+    assert.equal(new CatalogIndexStore(options).coverage().asOf, new Date(now).toISOString());
+});
+
 test('home is bounded and limits one creator per block', () => {
     const index = new CatalogOfferIndex({id: 'home', updatedAt: new Date().toISOString(), items: Array.from({length: 300}, (_, i) => projectOffer(row(i)))});
     for (const block of Object.values(index.home().blocks)) assert.ok(block.length <= 3);

@@ -9,6 +9,26 @@ const {CatalogOfferIndex, projectOffer} = require("./catalogOfferIndex");
 const generationId = /^[0-9a-f-]{36}$/;
 const retentionMs = 120000;
 
+function watermarkFile(directory, id) {
+    return path.join(directory, 'snapshots', `${id}.watermark.json`);
+}
+
+function applyWatermark(directory, snapshot) {
+    if (!snapshot || !generationId.test(snapshot.id)) return;
+    let watermark;
+    try {
+        watermark = readJson(watermarkFile(directory, snapshot.id), null);
+    } catch (error) {
+        if (error instanceof SyntaxError || error.code === 'ENOENT') return;
+        throw error;
+    }
+    if (watermark?.id === snapshot.id && Date.parse(watermark.horizon) > Date.parse(snapshot.horizon)
+        && Number.isFinite(Date.parse(watermark.updatedAt))) {
+        snapshot.horizon = watermark.horizon;
+        snapshot.updatedAt = watermark.updatedAt;
+    }
+}
+
 function readSnapshot(file, required = false) {
     const snapshot = readJson(file, null);
     if (!snapshot && !required && !fs.existsSync(file)) return null;
@@ -59,6 +79,7 @@ class CatalogIndexStore {
         this.readSyncState();
     }
     readSyncState() {
+        applyWatermark(this.directory, this.index.snapshot);
         this.state = ['checkpoint.json', 'incremental-checkpoint.json']
             .map(file => readJson(path.join(this.directory, file), null)).filter(Boolean)
             .sort((a, b) => Date.parse(b.lastAttemptAt || 0) - Date.parse(a.lastAttemptAt || 0))[0] || null;
@@ -107,6 +128,7 @@ class CatalogIndexStore {
                 try {
                     const snapshot = readSnapshot(file, true);
                     if (snapshot.id !== snapshotId) throw new Error('Retained snapshot mismatch');
+                    applyWatermark(this.directory, snapshot);
                     this.retain(new CatalogOfferIndex(snapshot, {now: this.now}), expiresAt);
                 } catch {
                     throw Object.assign(new Error('Catalog snapshot changed; restart pagination'), {status: 409});
@@ -163,6 +185,15 @@ class CatalogIndexStore {
                 await writeJsonAtomicAsync(checkpointFile, state);
                 return this.coverage();
             }
+            if (state.since && previous && generationId.test(previous.id) && !observed.size) {
+                const watermark = {id: previous.id, horizon: previous.horizon > state.horizon ? previous.horizon : state.horizon,
+                    updatedAt: new Date(this.now()).toISOString()};
+                await writeJsonAtomicAsync(watermarkFile(this.directory, previous.id), watermark);
+                Object.assign(previous, watermark);
+                state.status = 'complete';
+                await writeJsonAtomicAsync(checkpointFile, state);
+                return this.coverage();
+            }
             const offers = new Map((previous?.items || []).map(item => [item.Id, {...item,
                 ...(state.since || item.indexObservedAt > Date.parse(state.horizon) ? {} : {archived: true, availability: "not_observed"})}]));
             for (const [id, row] of observed) {
@@ -203,6 +234,7 @@ class CatalogIndexStore {
                 const file = path.join(snapshotsDir, entry);
                 if (this.now() - fs.statSync(file).mtimeMs > retentionMs) {
                     fs.unlinkSync(file);
+                    fs.rmSync(watermarkFile(this.directory, entry.slice(0, -5)), {force: true});
                 }
             }
 

@@ -16,4 +16,11 @@ function retryAfterMs(response, now = Date.now()) {
     return body === null ? header : Math.max(header, body);
 }
 
-module.exports = {parseRetryAfter, retryAfterMs};
+function setErrorHeaders(res, error, now = Date.now()) {
+    res.setHeader("Cache-Control", "no-store");
+    if (![429, 503].includes(error?.status)) return;
+    const delay = Math.max(retryAfterMs(error.response, now) || 0, (Number(error.openUntil) || 0) - now);
+    if (Number.isFinite(delay) && delay > 0) res.setHeader("Retry-After", String(Math.ceil(delay / 1000)));
+}
+
+module.exports = {parseRetryAfter, retryAfterMs, setErrorHeaders};

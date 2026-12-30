@@ -603,7 +603,7 @@ These four GET routes read the local production snapshot without a Bearer token 
 
 Browse defaults to `scope=marketplace`. Use `offers` for marketplace, persona and server cards or `all` to include raw records. The `category` filter accepts `world` and `worldtemplate`. Cards and counts keep the name `worldtemplate`. Use `packType` for an exact contained pack type. Creator, tag, platform, date, price and rating filters apply before pagination. See [all browse parameters](src/docs/paths/catalog-index.yaml).
 
-Authenticated HTTP searches validate fallback page sequences separately from background watchers. A broken or repeating cursor can return HTTP 503.
+Authenticated HTTP searches validate fallback page sequences separately from background watchers. A broken or repeating cursor can return HTTP 503. Error responses reached through the central handler use `Cache-Control: no-store` and forward the relevant upstream waiting period as `Retry-After` when available.
 
 Search cards and browse price filters use a valid `DisplayProperties.price` first. If absent, the valid catalog price options must agree on an amount. Unknown prices sort last in browse and do not match price bounds or `free=true`. These filters use catalog prices independently of temporary store discounts. A full sync restores data omitted by older snapshots, such as nested skin counts and pack identities.
 

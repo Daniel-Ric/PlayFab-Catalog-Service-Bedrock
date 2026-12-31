@@ -1,5 +1,18 @@
 # Changelog
 
+## 19.1.1 (2026-12-31)
+
+### Dependencies
+
+| Package | Previous | Updated |
+| --- | --- | --- |
+| `axios` | `1.22.0` | `1.23.0` |
+| `express-openapi-validator` | `5.8.1` | `5.9.1` |
+| `inquirer` | `16.0.1` | `16.0.3` |
+| `lru-cache` | `11.6.3` | `11.6.8` |
+
+[Full changelog](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/compare/v19.1.0...v19.1.1) · [API documentation](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.1.1/readme.md) · [Postman collection](https://github.com/Daniel-Ric/PlayFab-Catalog-Service-Bedrock/blob/v19.1.1/PlayFab%20Service%20-%20VMC.postman_collection.json)
+
 ## 19.1.0 (2026-12-30)
 
 ### Fixes
